@@ -75,7 +75,7 @@ namespace JuleHygge
         double celebrateAt = -1;
         DateTime lastDay;
         NotifyIcon tray;
-        ToolStripMenuItem countdownItem, snowmanItem, kiteItem;
+        ToolStripMenuItem countdownItem;
         CalendarForm calendar;
         bool balloonOpensCalendar;
 
@@ -144,6 +144,7 @@ namespace JuleHygge
             { "Lyd: bjælder og jingle når julemanden flyver", "Lyd: sambatrommer når orkesterbilen kører" },
             { "Lyd: motor, skraben og horn fra sneploven", "Lyd: koste når gadefejerne fejer" },
             { "Nisser", "Sambaoptog" }, { "Antal nisser pr. skærm", "Antal dansere pr. skærm" },
+            { "Fra - fuld sne på hele skærmen", "Fra - konfetti på hele skærmen" }, { "Til - sne kun nederst, stille blæser", "Til - konfetti kun nederst, stille blæser" },
             { "30 billeder/s - glattere sne", "30 billeder/s - glattere konfetti" }, { "Julelys", "Frynseguirlande med masker" } };
         // What the Rhineland's carnival calls differently from Rio's (laid over KarnevalTexts).
         static readonly Dictionary<string, string> RheinTexts = new Dictionary<string, string> {
@@ -189,6 +190,7 @@ namespace JuleHygge
             { "Lyd: bjælder og jingle når julemanden flyver", "Lyd: melodi til raketterne og klokkeslag ved midnat" },
             { "Lyd: motor, skraben og horn fra sneploven", "Lyd: motor og sug fra fejemaskinen" },
             { "Nisser", "Festgæster" }, { "Antal nisser pr. skærm", "Antal gæster pr. skærm" },
+            { "Fra - fuld sne på hele skærmen", "Fra - konfetti på hele skærmen" }, { "Til - sne kun nederst, stille blæser", "Til - konfetti kun nederst, stille blæser" },
             { "30 billeder/s - glattere sne", "30 billeder/s - glattere konfetti" }, { "Julelys", "Vimpler og papirlanterner" } };
         // What New Year does not have: the advent calendar and the choice of folk. (The countdown line stays: here it
         // counts down to midnight.)
@@ -207,6 +209,7 @@ namespace JuleHygge
             { "Lyd: bjælder og jingle når julemanden flyver", "Lyd: uhyggelig melodi når heksen flyver" },
             { "Lyd: motor, skraben og horn fra sneploven", "Lyd: kost eller spøgelsessus når bladene ryddes" },
             { "Nisser", "Spøgelser og udklædte børn" }, { "Antal nisser pr. skærm", "Antal spøgelser pr. skærm" },
+            { "Fra - fuld sne på hele skærmen", "Fra - blade på hele skærmen" }, { "Til - sne kun nederst, stille blæser", "Til - blade kun nederst, stille blæser" },
             { "30 billeder/s - glattere sne", "30 billeder/s - glattere løvfald" }, { "Julelys", "Lyskæde med græskar og flagermus" } };
         // Halloween's plow is one of two each run: three ghosts that blow the leaves away (true), or a witch who sweeps
         // them up (false). Which one is random, but drawn two at a time (one of each, in random order), so over time
@@ -229,11 +232,13 @@ namespace JuleHygge
         // Snowfall slowly drifts between ~60% and ~140% of the chosen amount (two slow waves of about
         // 3 and 7 minutes with random phases), so it feels organic but averages out to the chosen level.
         readonly double snowPhaseA = new Random().NextDouble() * 2 * Math.PI, snowPhaseB = new Random(7).NextDouble() * 2 * Math.PI;
+        // JULE_STEADY=1 keeps the snowfall at exactly the chosen amount, so two measurements can be compared.
+        static readonly bool Steady = Environment.GetEnvironmentVariable("JULE_STEADY") == "1";
         public float SnowIntensity
         {
             get
             {
-                if (Time < StormUntil) return 1;
+                if (Time < StormUntil || Steady) return 1;
                 return (float)(1 + 0.25 * Math.Sin(Time * 2 * Math.PI / 190 + snowPhaseA) + 0.15 * Math.Sin(Time * 2 * Math.PI / 430 + snowPhaseB));
             }
         }
@@ -302,7 +307,8 @@ namespace JuleHygge
         void UpdateAsleep()
         {
             if (timer == null) return;   // a power notification can arrive while starting up
-            bool asleep = locked || suspended || displayOff || screenSaver;
+            // (boss mode stops everything the same way, see Shortcuts.cs)
+            bool asleep = locked || suspended || displayOff || screenSaver || BossMode;
             if (asleep && timer.Enabled)
             {
                 FinishRuns();
@@ -406,6 +412,8 @@ namespace JuleHygge
             AppIcon = MakeIcon();
             BuildTray();
             BuildLayers();
+            TestGifts();
+            StartHotkeys();
             UpdateDaily(true);
             StartUpdater();
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
@@ -435,12 +443,15 @@ namespace JuleHygge
             // docking or undocking can change it, and the piles' column width depends on it
             float u = Math.Max(1f, Program.DpiScaleAt(Screen.PrimaryScreen.Bounds));
             if (u != Ledge.U) { Ledge.U = u; Ledges.Clear(); LedgeList.Clear(); Clumps.Clear(); }
+            Gifts.Clear();   // (they lie on screens that are gone now)
+            giftPlaces.Clear();
             foreach (var s in Screen.AllScreens)
             {
                 if (!Cfg.AllScreens && !s.Primary) continue;
                 var l = new Layer(this, s);
                 layers.Add(l);
-                l.Show();
+                // (in boss mode the new screens stay hidden, as the old ones were)
+                if (BossMode) l.Blank(); else l.Show();
             }
             if (SantaActive) SantaActive = false;
             Plow.Active = false;   // its screens are gone
@@ -506,6 +517,7 @@ namespace JuleHygge
 
             UpdateWind(dt);
             UpdateSanta(dt);
+            UpdateGifts(dt);
             UpdateSparks(dt);
             UpdatePlow(dt);
             UpdateWindowSnow(dt);
@@ -529,6 +541,7 @@ namespace JuleHygge
             if (Time - fpsWindowStart >= 5)
             {
                 ErrorLog.Debug("fps " + (frameCount / (Time - fpsWindowStart)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " (wanted " + DesiredFps + ", interval " + timer.Interval + " ms)");
+                foreach (var l in layers) ErrorLog.Debug("  " + l.ProfReport());
                 frameCount = 0;
                 fpsWindowStart = Time;
             }
@@ -558,6 +571,7 @@ namespace JuleHygge
         // Sends the plow out now (menu, --sneplov), starting from the primary screen's row of screens.
         public void SendPlow()
         {
+            if (BossMode) return;
             Layer start = null;
             foreach (var l in layers) if (l.IsPrimary) start = l;
             if (start == null && layers.Count > 0) start = layers[0];
@@ -772,7 +786,7 @@ namespace JuleHygge
         // ------------------------------------------------------------------ julemanden
         public void LaunchSanta()
         {
-            if (SantaActive || layers.Count == 0) return;
+            if (SantaActive || layers.Count == 0 || BossMode) return;
             // (carnival's truck and its street sweepers share the ground: never both at once)
             if (Karneval && Plow.Active) return;
             // (New Year's flyer is a volley of rockets)
@@ -824,6 +838,7 @@ namespace JuleHygge
             }
             SantaPhase = 0;
             SantaActive = true;
+            PlanGifts();   // (Christmas: he drops a gift or two on the way, see Gifts.cs)
         }
 
         void UpdateSanta(float dt)
@@ -1050,7 +1065,7 @@ namespace JuleHygge
         {
             if (text == trayText) return;
             trayText = text;
-            tray.Text = text.Length == 0 ? "Jule-hygge" : "Jule-hygge  " + text;
+            UpdateTrayLook();
             ErrorLog.Debug("tray: '" + text + "'");
         }
 
@@ -1324,6 +1339,8 @@ namespace JuleHygge
         }
 
         // ------------------------------------------------------------------ bakkeikon og menu
+        // The tray menu has only the quick actions; everything that is set once and left is in the settings window
+        // (SettingsWindow.cs), which "Indstillinger..." opens.
         void BuildTray()
         {
             tray = new NotifyIcon();
@@ -1345,160 +1362,32 @@ namespace JuleHygge
             menu.Items.Add(Themed(countdownItem, null, null));
             menu.Items.Add(new ToolStripSeparator());
 
-            menu.Items.Add(Choice("Tema", new[] { "Jul", "Efterår", "De dødes dag", "Halloween", "Nytår", "Karneval" }, new[] { 0, 1, 2, 3, 4, 5 }, () => Cfg.Theme,
-                v => { if (Cfg.Theme != v) { Cfg.Theme = v; ThemeChanged(); } }));
-            menu.Items.Add(Themed(Toggle("Snevejr", () => Cfg.Snow, v => Cfg.Snow = v), "Løvfald", "Kronblade fra tagetes"));
-            var level = new ToolStripMenuItem("Snemængde");
-            string[] names = { "Let sne", "Normal", "Snestorm", "Skiftende vejr" };
-            string[] autumnNames = { "Få blade", "Normal", "Efterårsstorm", "Skiftende vejr" };
-            string[] muertosNames = { "Få kronblade", "Normal", "Kronbladsstorm", "Skiftende vejr" };
-            for (int i = 0; i < names.Length; i++)
-            {
-                int li = i;
-                var it = Themed(new ToolStripMenuItem(names[i]), autumnNames[i], muertosNames[i]);
-                it.Checked = Cfg.SnowLevel == li;
-                it.Click += (s, e) =>
-                {
-                    Cfg.SnowLevel = li;
-                    foreach (ToolStripMenuItem o in level.DropDownItems) o.Checked = o == it;
-                    Cfg.Save();
-                };
-                level.DropDownItems.Add(it);
-            }
-            menu.Items.Add(Themed(level, "Mængde af blade", "Mængde af kronblade"));
-            menu.Items.Add(Themed(Toggle("Sne på proceslinjen", () => Cfg.SnowGround, v => Cfg.SnowGround = v), "Blade på proceslinjen", "Tagetes-tæppe på proceslinjen"));
-            menu.Items.Add(Themed(Toggle("Sne på vinduerne", () => Cfg.WindowSnow, v => Cfg.WindowSnow = v), "Blade på vinduerne", "Kronblade på vinduerne"));
-            snowmanItem = Toggle("Snemand", () => Cfg.Snowman, v => Cfg.Snowman = v);
-            menu.Items.Add(Themed(snowmanItem, "Høstak med fugleskræmsel", "Ofrenda (alter)"));
-            // the kite only exists in autumn: shown there, hidden in the Christmas theme (see ApplyTheme)
-            kiteItem = Toggle("Drage", () => Cfg.Kite, v => Cfg.Kite = v);
-            menu.Items.Add(kiteItem);
-            menu.Items.Add(new ToolStripSeparator());
-
-            menu.Items.Add(Themed(Toggle("Julemanden", () => Cfg.Santa, v => Cfg.Santa = v), "Trækgæs", "Monarksommerfugle"));
             var send = new ToolStripMenuItem("Send julemanden afsted nu!");
             send.Click += (s, e) => LaunchSanta();
             menu.Items.Add(Themed(send, "Send gæssene afsted nu!", "Send sommerfuglene afsted nu!"));
-            menu.Items.Add(new ToolStripSeparator());
-
-            menu.Items.Add(Themed(Toggle("Sneplov rydder proceslinjen", () => Cfg.Plow, v => Cfg.Plow = v), "Løvsuger rydder proceslinjen", "Æselkærre samler kronbladene"));
             var plow = new ToolStripMenuItem("Send sneploven ud nu!");
             plow.Click += (s, e) => SendPlow();
             menu.Items.Add(Themed(plow, "Send løvsugeren ud nu!", "Send æselkærren ud nu!"));
             menu.Items.Add(new ToolStripSeparator());
 
-            // Sound is off by default; each source is switched on separately.
-            menu.Items.Add(Themed(Toggle("Lyd: bjælder og jingle når julemanden flyver", () => Cfg.Sound, v => { Cfg.Sound = v; WarmSounds(); }), "Lyd: gåsetræk når gæssene flyver", "Lyd: guitar og marimba når sommerfuglene flyver"));
-            menu.Items.Add(Themed(Toggle("Lyd: motor, skraben og horn fra sneploven", () => Cfg.PlowSound, v => { Cfg.PlowSound = v; WarmSounds(); }), "Lyd: motor, sug og horn fra løvsugeren", "Lyd: hovtramp, hjulknirk og æselbrøl fra æselkærren"));
-            menu.Items.Add(Choice("Lydstyrke", new[] { "Lav", "Middel", "Høj" }, new[] { 0, 1, 2 },
-                () => Cfg.SoundLevel, v => Cfg.SoundLevel = v));
-            menu.Items.Add(new ToolStripSeparator());
-
-            menu.Items.Add(Themed(Toggle("Nisser", () => Cfg.Nisser, v => Cfg.Nisser = v), "Pindsvin og egern", "Calacas (skeletter)",
-                folk: new[] { null, "Alfer", "Wichtel", "Kabouters", "Päkapikud" }));
-            var count = new ToolStripMenuItem("Antal nisser pr. skærm");
-            foreach (int c in new[] { 1, 2, 3, 5, 8, 12 })
+            // the theme is the one setting that is also here: it is what one changes with the seasons
+            var themes = new ToolStripMenuItem("Tema");
+            for (int i = 0; i < ThemeNames.Length; i++)
             {
-                int ci = c;
-                var it = new ToolStripMenuItem(c.ToString());
-                it.Checked = Cfg.NisseCount == ci;
-                it.Click += (s, e) =>
-                {
-                    Cfg.NisseCount = ci;
-                    foreach (ToolStripMenuItem o in count.DropDownItems) o.Checked = o == it;
-                    Cfg.Save();
-                };
-                count.DropDownItems.Add(it);
+                int theme = i;
+                var it = new ToolStripMenuItem(ThemeNames[i]);
+                it.Click += (s, e) => { if (Cfg.Theme != theme) { Cfg.Theme = theme; Cfg.Save(); ThemeChanged(); } };
+                themes.DropDownItems.Add(it);
             }
-            menu.Items.Add(Themed(count, "Antal dyr pr. skærm", "Antal calacas pr. skærm",
-                folk: new[] { null, "Antal alfer pr. skærm", "Antal Wichtel pr. skærm", "Antal kabouters pr. skærm", "Antal päkapikud pr. skærm" }));
-            // Nisser or elves: automatic follows the language and region; the other two are for when that is wrong.
-            // The walkers are drawn anew every frame, so they change clothes at once.
-            var folkChoice = Choice("Nisser eller alfer",
-                new[] { "", Folk.Names[0], Folk.Names[1], Folk.Names[2], Folk.Names[3], Folk.Names[4] },
-                new[] { 0, Folk.Nisser, Folk.Alfer, Folk.Wichtel, Folk.Kabouter, Folk.Paekapikk }, () => Cfg.Folk, v => { Cfg.Folk = v; ApplyTheme(); });
-            folkAutoItem = folkChoice.DropDownItems[0];   // its text says what automatic came to (see ApplyTheme)
-            dynamicItems.Add(folkAutoItem);
-            menu.Items.Add(Themed(folkChoice, null, null));
-            // which carnival: only shown in the Karneval theme (the walkers and all the rest change at once)
-            carnivalChoice = Choice("Karneval fra", new[] { "", CarnivalNames[0], CarnivalNames[1] }, new[] { 0, CarnivalRio, CarnivalRhein },
-                () => Cfg.Carnival, v => { Cfg.Carnival = v; BuildLayers(); ApplyTheme(); WarmSounds(); });
-            carnivalAutoItem = carnivalChoice.DropDownItems[0];
-            dynamicItems.Add(carnivalAutoItem);
-            menu.Items.Add(carnivalChoice);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(themes);
 
-            var power = new ToolStripMenuItem("Strømspare");
-            string[] powerNames = { "Fra - normal billedfrekvens", "Til - færre billeder/s, stille blæser", "Kun når den bærbare kører på batteri" };
-            int[] powerValues = { 1, 2, 0 };
-            foreach (int pv in powerValues)
-            {
-                int pvi = pv;
-                var it = new ToolStripMenuItem(powerNames[pv]);
-                it.Checked = Cfg.PowerSave == pvi;
-                it.Click += (s, e) =>
-                {
-                    Cfg.PowerSave = pvi;
-                    foreach (ToolStripMenuItem o in power.DropDownItems) o.Checked = o == it;
-                    Cfg.Save();
-                    UpdatePowerSave();
-                };
-                power.DropDownItems.Add(it);
-            }
-            menu.Items.Add(power);
-            var rate = Choice("Billedfrekvens",
-                new[] { "12 billeder/s - mindst strøm", "20 billeder/s - normal", "30 billeder/s - glattere sne", "60 billeder/s - mest strøm (når sjældent helt op på Windows)" },
-                new[] { 12, 20, 30, 60 }, () => Cfg.FrameRate, v => { Cfg.FrameRate = v; UpdateFrameRate(); });
-            Themed(rate.DropDownItems[2], "30 billeder/s - glattere løvfald", "30 billeder/s - glattere kronbladsfald");
-            menu.Items.Add(rate);
-            menu.Items.Add(Themed(Toggle("Julelys", () => Cfg.Lights, v => Cfg.Lights = v), "Løvranke med lygter", "Papel picado"));
-            menu.Items.Add(Toggle("Vis på alle skærme", () => Cfg.AllScreens, v => { Cfg.AllScreens = v; BuildLayers(); }));
-            menu.Items.Add(Toggle("Pause ved fuldskærm (spil/film)", () => Cfg.PauseFullscreen, v => Cfg.PauseFullscreen = v));
-            // The checkmark always mirrors the registry (re-read when the menu opens), and a failed
-            // write (e.g. locked down by policy) just leaves the checkmark showing the real state.
-            var autostart = new ToolStripMenuItem("Start med Windows");
-            autostart.Checked = GetAutostart();
-            autostart.CheckOnClick = true;
-            autostart.CheckedChanged += (s, e) =>
-            {
-                if (syncingMenu) return;
-                SetAutostart(autostart.Checked);
-                syncingMenu = true;
-                autostart.Checked = GetAutostart();
-                syncingMenu = false;
-            };
-            menu.Items.Add(autostart);
-            menu.Items.Add(new ToolStripSeparator());
-
-            // The menu "Sprog": automatic (Windows' own language, or English when there is no file for it), and every
-            // language there is a file for, each under its own name.
-            languageItem = new ToolStripMenuItem("Sprog");
-            dynamicItems.Add(languageItem);
-            var codes = new List<string> { "" };
-            foreach (var l in Lang.Listed) codes.Add(l.Code);
-            foreach (string code in codes)
-            {
-                string lc = code;
-                var it = new ToolStripMenuItem(lc == "" ? "" : Lang.NameOf(lc));
-                it.Tag = lc;
-                it.Click += (s, e) => { Cfg.Language = lc; Lang.Setting = lc; Cfg.Save(); ApplyTheme(); };
-                dynamicItems.Add(it);
-                languageItem.DropDownItems.Add(it);
-            }
-            menu.Items.Add(languageItem);
-            menu.Items.Add(new ToolStripSeparator());
-
-            versionItem = new ToolStripMenuItem("");
-            versionItem.Enabled = false;
-            dynamicItems.Add(versionItem);
-            menu.Items.Add(versionItem);
-            if (Updater.IsReleaseBuild)
-            {
-                menu.Items.Add(Toggle("Opdatér automatisk", () => Cfg.AutoUpdate, v => Cfg.AutoUpdate = v));
-                var checkNow = new ToolStripMenuItem("Søg efter opdatering nu");
-                checkNow.Click += (s, e) => CheckForUpdate(true);
-                menu.Items.Add(checkNow);
-            }
+            // boss mode: hides everything until it is chosen again (also a hotkey, see Shortcuts.cs)
+            var pause = new ToolStripMenuItem("Pause (skjul alt)");
+            pause.Click += (s, e) => ToggleBoss();
+            menu.Items.Add(pause);
+            var open = new ToolStripMenuItem("Indstillinger...");
+            open.Click += (s, e) => ShowSettings();
+            menu.Items.Add(open);
             menu.Items.Add(new ToolStripSeparator());
 
             var exit = new ToolStripMenuItem("Afslut");
@@ -1511,27 +1400,29 @@ namespace JuleHygge
             menu.Opening += (s, e) =>
             {
                 ApplyTheme();
-                syncingMenu = true;
-                autostart.Checked = GetAutostart();
-                syncingMenu = false;
+                for (int i = 0; i < themes.DropDownItems.Count; i++) ((ToolStripMenuItem)themes.DropDownItems[i]).Checked = i == Cfg.Theme;
+                pause.Checked = BossMode;
+                // the keys that work are shown beside what they do
+                pause.ShortcutKeyDisplayString = ShownHotkey(Hotkeys.Boss);
+                send.ShortcutKeyDisplayString = ShownHotkey(Hotkeys.Santa);
+                plow.ShortcutKeyDisplayString = ShownHotkey(Hotkeys.Plow);
+                open.ShortcutKeyDisplayString = ShownHotkey(Hotkeys.Settings);
             };
             tray.ContextMenuStrip = menu;
         }
 
+        string ShownHotkey(int action) { return HotkeyRefused(action) ? "" : HotkeyOf(action); }
+
         // Menu items whose text follows the theme: the Christmas text, and the autumn one (null = the element has
         // no autumn form yet, so the item is hidden in autumn). Applied when the menu opens and when the theme changes.
-        // Folk holds the Christmas text for each folk that is not called nisser there, by the folk's number less one
-        // (null = the same text).
-        // Muertos is the text on De dødes dag (null = hidden there).
-        sealed class ThemedItem { public ToolStripItem Item; public string Jul, Efteraar, Muertos; public string[] Folk; }
+        // Muertos is the text on De dødes dag (null = hidden there). (ThemeText and ThemeShows in SettingsWindow.cs
+        // work the texts out, for the menu and for the settings window alike.)
+        sealed class ThemedItem { public ToolStripItem Item; public string Jul, Efteraar, Muertos; }
 
         // Every menu item with its Danish text, which is the key to its text in the user's language (see Lang).
         // The items in dynamicItems have a number or a name in them and get their text in ApplyTheme.
         readonly Dictionary<ToolStripItem, string> danish = new Dictionary<ToolStripItem, string>();
         readonly HashSet<ToolStripItem> dynamicItems = new HashSet<ToolStripItem>();
-        ToolStripItem folkAutoItem, carnivalAutoItem;
-        ToolStripMenuItem carnivalChoice;
-        ToolStripMenuItem languageItem, versionItem;
 
         void RememberTexts(ToolStripItemCollection items)
         {
@@ -1546,48 +1437,26 @@ namespace JuleHygge
         readonly List<ThemedItem> themedItems = new List<ThemedItem>();
         ContextMenuStrip trayMenu;
 
-        T Themed<T>(T item, string efteraar, string muertos, string[] folk = null) where T : ToolStripItem
+        T Themed<T>(T item, string efteraar, string muertos) where T : ToolStripItem
         {
-            themedItems.Add(new ThemedItem { Item = item, Jul = item.Text, Efteraar = efteraar, Muertos = muertos, Folk = folk });
+            themedItems.Add(new ThemedItem { Item = item, Jul = item.Text, Efteraar = efteraar, Muertos = muertos });
             return item;
         }
 
+        // Puts every text in the user's language and the theme's words: in the tray menu, in the tray icon's own
+        // text, and in the settings window if it is open. Called when the menu opens and whenever the theme, the
+        // folk, the language or a setting changes.
         void ApplyTheme()
         {
             // (Available, not Visible: Visible is false for every item while the menu itself is closed)
-            // every text in the user's language: first each item's own text, then the ones that follow the theme and
-            // the folk, then the ones with a number or a name in them
             foreach (var kv in danish) kv.Key.Text = Lang.T(kv.Value);
             foreach (var t in themedItems)
             {
-                t.Item.Available = Autumn ? t.Efteraar != null : (Muertos || Halloween || Karneval) ? t.Muertos != null : Nytaar ? !NytaarHidden.Contains(t.Jul) : true;
-                string own = t.Folk != null ? t.Folk[WalkerFolk - 1] : null;
-                string spooky;
-                if (!Halloween || !HalloweenTexts.TryGetValue(t.Jul, out spooky)) spooky = t.Jul;
-                string party;
-                if (!Nytaar || !NytaarTexts.TryGetValue(t.Jul, out party)) party = t.Jul;
-                string parade;
-                if (!Karneval || !((Rhein && RheinTexts.TryGetValue(t.Jul, out parade)) || KarnevalTexts.TryGetValue(t.Jul, out parade))) parade = t.Jul;
+                t.Item.Available = ThemeShows(t.Jul, t.Efteraar, t.Muertos);
                 if (t.Item == countdownItem) continue;   // (its text is the countdown itself, set below)
-                t.Item.Text = Lang.T(Autumn ? (t.Efteraar ?? t.Jul) : Muertos ? (t.Muertos ?? t.Jul) : Halloween ? spooky : Nytaar ? party : Karneval ? parade : (own ?? t.Jul));
+                t.Item.Text = ThemeText(t.Jul, t.Efteraar, t.Muertos);
             }
-            kiteItem.Available = Autumn;
             countdownItem.Text = Nytaar ? NewYearCountdown() : Countdown();
-            carnivalChoice.Available = Karneval;
-            carnivalAutoItem.Text = Lang.T("Automatisk efter sprog og land ({0})", Lang.T(CarnivalNames[CarnivalAuto - 1]));
-            snowmanItem.Text = Karneval ? Lang.T(Rhein ? "Pragtvogn (trin {0} af {1})" : "Karnevalsvogn (trin {0} af {1})", SnowmanStage, SnowmanMaxStage) : Nytaar ? Lang.T("Ur med pynt (trin {0} af {1})", SnowmanStage, SnowmanMaxStage) : Autumn ? Lang.T("Høstak med fugleskræmsel (trin {0} af {1})", SnowmanStage, SnowmanMaxStage)
-                : Muertos ? Lang.T("Ofrenda (alter) (trin {0} af {1})", SnowmanStage, SnowmanMaxStage)
-                : Halloween ? Lang.T("Græskarlygter (trin {0} af {1})", SnowmanStage, SnowmanMaxStage) : Lang.T("Snemand");
-            folkAutoItem.Text = Lang.T("Automatisk efter sprog og land ({0})", Lang.T(Folk.Name(Folk.Auto)));
-            versionItem.Text = Updater.IsReleaseBuild ? Lang.T("Version {0}", Updater.Display(Updater.Current)) : Lang.T("Udviklerversion (opdaterer ikke)");
-            // (the menu "Sprog" also says "Language", so it can be found by someone who cannot read the language chosen)
-            languageItem.Text = Lang.T("Sprog") == "Language" ? "Language" : Lang.T("Sprog") + " / Language";
-            string chosen = Lang.All.ContainsKey(Cfg.Language ?? "") ? Cfg.Language : "";
-            foreach (ToolStripMenuItem it in languageItem.DropDownItems)
-            {
-                it.Checked = (string)it.Tag == chosen;
-                if ((string)it.Tag == "") it.Text = Lang.T("Automatisk ({0})", Lang.NameOf(Lang.Automatic));
-            }
             // hidden items must not leave two separators in a row, or one at the top
             bool afterSeparator = true;
             foreach (ToolStripItem it in trayMenu.Items)
@@ -1595,35 +1464,8 @@ namespace JuleHygge
                 if (it is ToolStripSeparator) { it.Available = !afterSeparator; afterSeparator = true; }
                 else if (it.Available) afterSeparator = false;
             }
-        }
-
-        ToolStripMenuItem Toggle(string text, Func<bool> get, Action<bool> set)
-        {
-            var item = new ToolStripMenuItem(text);
-            item.Checked = get();
-            item.CheckOnClick = true;
-            item.CheckedChanged += (s, e) => { set(item.Checked); Cfg.Save(); };
-            return item;
-        }
-
-        // A submenu where exactly one option is checked.
-        ToolStripMenuItem Choice(string text, string[] names, int[] values, Func<int> get, Action<int> set)
-        {
-            var parent = new ToolStripMenuItem(text);
-            for (int i = 0; i < names.Length; i++)
-            {
-                int v = values[i];
-                var it = new ToolStripMenuItem(names[i]);
-                it.Checked = get() == v;
-                it.Click += (s, e) =>
-                {
-                    set(v);
-                    foreach (ToolStripMenuItem o in parent.DropDownItems) o.Checked = o == it;
-                    Cfg.Save();
-                };
-                parent.DropDownItems.Add(it);
-            }
-            return parent;
+            UpdateTrayLook();
+            if (settings != null && !settings.IsDisposed) settings.ApplyTexts();
         }
 
         void Exit()
@@ -1637,6 +1479,8 @@ namespace JuleHygge
             if (saverTimer != null) { saverTimer.Stop(); saverTimer.Dispose(); }
             if (updateTimer != null) { updateTimer.Stop(); updateTimer.Dispose(); }
             if (calendar != null && !calendar.IsDisposed) calendar.Close();
+            if (settings != null && !settings.IsDisposed) settings.Close();
+            if (hotkeys != null) { hotkeys.Dispose(); hotkeys = null; }
             foreach (var l in layers) { l.Close(); l.Dispose(); }
             layers.Clear();
             tray.Visible = false;
@@ -1668,8 +1512,6 @@ namespace JuleHygge
             int minutes = (int)Math.Ceiling(left / 60);
             return Lang.T("★ {0}:{1} til midnat ★", minutes / 60, (minutes % 60).ToString("00"));
         }
-
-        bool syncingMenu;
 
         // ------------------------------------------------------------------ automatic update
         // A release build checks GitHub 1 minute after start and then every 6 hours. A newer release is

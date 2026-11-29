@@ -72,15 +72,12 @@ namespace JuleHygge
         float[] heap;
         const int HeapStep = 4;
         readonly List<Nisse> nisser = new List<Nisse>();
-        Bitmap lightsBmp;
         float lightsTimer;
         bool paused;
 
         // områder der er tegnet på, så kun de skal ryddes næste frame
         List<Rectangle> dirty = new List<Rectangle>(), prevDirty = new List<Rectangle>();
-        // Areas that changed on screen without needing a clear next frame (e.g. the cached lights strip).
-        readonly List<Rectangle> presentOnly = new List<Rectangle>();
-        bool fullPresent = true, lightsShown;
+        bool fullPresent = true;
         // Unmanaged buffers for UpdateLayeredWindowIndirect (point, size, source point, blend, dirty rect).
         IntPtr ulwDst, ulwSize, ulwSrc, ulwBlend, ulwDirty;
 
@@ -88,10 +85,61 @@ namespace JuleHygge
         bool NisserOn { get { return cfg.Nisser; } }
         int LightsHeight { get { return (int)(70 * S); } }
 
+        // Power-save mode: snow falls only in a band above the taskbar. Windows is handed the whole rectangle
+        // around everything that changed (handing it many small ones costs more than the whole screen, measured
+        // 2026-11-29), so snow over the whole screen means the whole screen in every frame, in this process and
+        // again in dwm. With the band, only the band is sent.
+        bool Band { get { return PS; } }
+        float BandTop { get { return Math.Max(0, groundY - H * 0.32f); } }
+        // Where the snow begins: the top of the band, or the top of the screen.
+        float SnowTop { get { return Band ? BandTop : 0; } }
+        bool lastBand;
+
+        // With JULE_DEBUG=1: where a frame's time goes, phase by phase, and how much of the screen was sent to
+        // Windows (the Controller logs it every 5 seconds). Costs nothing otherwise.
+        static readonly bool Prof = Environment.GetEnvironmentVariable("JULE_DEBUG") == "1";
+        static readonly string[] ProfNames = { "update", "kept", "restore", "behind", "pile", "front", "snow", "present", "(ledges", "lights", "ground)" };
+        readonly long[] profTicks = new long[ProfNames.Length];
+        long profMark, profSent, profCalls;
+        int profFrames;
+
+        void P(int phase)
+        {
+            if (!Prof) return;
+            g.Flush(FlushIntention.Sync);
+            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+            profTicks[phase] += now - profMark;
+            profMark = now;
+        }
+
+        // One line for the debug log: milliseconds per frame in each phase, and the share of the screen's pixels
+        // sent per frame (in how many calls). Starts over afterwards.
+        public string ProfReport()
+        {
+            if (profFrames == 0) return W + "x" + H + ": no frames";
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var sb = new System.Text.StringBuilder(W + "x" + H + ":");
+            double perMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency / profFrames, total = 0;
+            // (the kept pictures' three parts are timed one by one, and shown after the sum)
+            profTicks[1] = profTicks[8] + profTicks[9] + profTicks[10];
+            for (int i = 0; i < 8; i++)
+            {
+                double ms = profTicks[i] * perMs;
+                total += ms;
+                sb.Append(' ').Append(ProfNames[i]).Append(' ').Append(ms.ToString("F2", inv));
+            }
+            sb.Append(" = ").Append(total.ToString("F2", inv)).Append(" ms/frame, sent ")
+              .Append((100.0 * profSent / profFrames / ((double)W * H)).ToString("F1", inv)).Append(" % in ")
+              .Append((profCalls / (double)profFrames).ToString("F1", inv)).Append(" calls, ").Append(flakes.Count).Append(" flakes;");
+            for (int i = 8; i < ProfNames.Length; i++) sb.Append(' ').Append(ProfNames[i]).Append(' ').Append((profTicks[i] * perMs).ToString("F2", inv));
+            Array.Clear(profTicks, 0, profTicks.Length);
+            profSent = profCalls = 0; profFrames = 0;
+            return sb.ToString();
+        }
+
         static readonly Color SantaRed = Color.FromArgb(205, 25, 35), Gold = Color.FromArgb(235, 195, 70),
             Skin = Color.FromArgb(255, 214, 186), Deer = Color.FromArgb(145, 95, 55), DeerDark = Color.FromArgb(100, 62, 32),
             HatRed = Color.FromArgb(210, 30, 40);
-        readonly Pen[] flakePens = new Pen[16];
 
         public Layer(Controller controller, Screen scr)
         {
@@ -103,7 +151,6 @@ namespace JuleHygge
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
             Text = "JuleHygge";
-            for (int i = 0; i < 16; i++) flakePens[i] = new Pen(Color.FromArgb(60 + i * 13, 255, 255, 255), 1.2f);
             InitSurface(scr);
         }
 
@@ -123,20 +170,37 @@ namespace JuleHygge
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             FreeSurface();
-            if (lightsBmp != null) { lightsBmp.Dispose(); lightsBmp = null; }
+            DisposeKept();
             if (pileBmp != null) { pileBmp.Dispose(); pileBmp = null; }
             DisposeAutumn();
             DisposeMuertos();
             DisposeHalloween();
             DisposeNytaar();
             DisposeKarneval();
-            foreach (var p in flakePens) p.Dispose();
+            DisposeGifts();
             base.OnFormClosed(e);
         }
 
         public void KeepOnTop()
         {
             SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
+        }
+
+        // Boss mode: the screen is emptied and the window taken away at once, and comes back as it was (the first
+        // frame afterwards lays everything in again, as after a pause for a fullscreen app).
+        public void Blank()
+        {
+            ClearAll();
+            Present();
+            paused = true;
+            prevDirty.Clear();
+            Hide();
+        }
+
+        public void Unblank()
+        {
+            Show();
+            KeepOnTop();
         }
 
         float Rnd() { return (float)rnd.NextDouble(); }
@@ -212,32 +276,47 @@ namespace JuleHygge
             UpdateLayeredWindow(Handle, screenDc, ref dst, ref size, memDc, ref src, 0, ref bf, 2);
             ReleaseDC(IntPtr.Zero, screenDc);
             fullPresent = false;
+            profSent += (long)W * H; profCalls++;
         }
+
+        readonly Rectangle[] presentBoxes = new Rectangle[3];
+        readonly bool[] presentHas = new bool[3];
 
         // Pushes only the changed parts of the surface to the screen. The changed rectangles are merged
         // into at most three boxes (lights strip at the top, the sky, the band above the taskbar), each
         // sent with UpdateLayeredWindowIndirect's dirty rect so DWM only uploads those pixels.
-        void PresentRegions(List<Rectangle> a, List<Rectangle> b, List<Rectangle> extra)
+        // (Never many small boxes: a call costs about 30 microseconds here and more in dwm, so the 600 boxes
+        // of a snowfall cost three times the whole screen. Measured 2026-11-29.)
+        void PresentRegions(List<Rectangle> a, List<Rectangle> b, List<Rectangle> extra, List<Rectangle> more)
         {
             if (fullPresent) { Present(); return; }
             int topLimit = LightsHeight + 4;
-            int bottomStart = (int)(groundY - 150 * S - 10);
-            var boxes = new Rectangle[3];
-            var has = new bool[3];
-            foreach (var list in new[] { a, b, extra })
-                foreach (var r0 in list)
+            int bottomStart = (int)((Band ? BandTop : groundY - 150 * S) - 10);
+            var boxes = presentBoxes;
+            var has = presentHas;
+            has[0] = has[1] = has[2] = false;
+            for (int li = 0; li < 4; li++)
+            {
+                var list = li == 0 ? a : li == 1 ? b : li == 2 ? extra : more;
+                for (int k = 0; k < list.Count; k++)
                 {
-                    var r = Rectangle.Intersect(r0, new Rectangle(0, 0, W, H));
-                    if (r.Width <= 0 || r.Height <= 0) continue;
-                    int gi = r.Bottom <= topLimit ? 0 : (r.Top >= bottomStart ? 2 : 1);
-                    boxes[gi] = has[gi] ? Rectangle.Union(boxes[gi], r) : r;
-                    has[gi] = true;
+                    var r0 = list[k];
+                    int l = Math.Max(0, r0.Left), t = Math.Max(0, r0.Top), rr = Math.Min(W, r0.Right), bb = Math.Min(H, r0.Bottom);
+                    if (l >= rr || t >= bb) continue;
+                    int gi = bb <= topLimit ? 0 : (t >= bottomStart ? 2 : 1);
+                    if (!has[gi]) { boxes[gi] = Rectangle.FromLTRB(l, t, rr, bb); has[gi] = true; continue; }
+                    var o = boxes[gi];
+                    boxes[gi] = Rectangle.FromLTRB(Math.Min(o.Left, l), Math.Min(o.Top, t), Math.Max(o.Right, rr), Math.Max(o.Bottom, bb));
                 }
+            }
+            // Two boxes that touch or nearly touch go as one (the sky's box usually reaches into the other two).
+            if (has[1] && has[0] && boxes[1].Top <= boxes[0].Bottom + 40) { boxes[1] = Rectangle.Union(boxes[0], boxes[1]); has[0] = false; }
+            if (has[1] && has[2] && boxes[1].Bottom >= boxes[2].Top - 40) { boxes[1] = Rectangle.Union(boxes[1], boxes[2]); has[2] = false; }
 
             long area = 0;
             for (int i = 0; i < 3; i++) if (has[i]) area += (long)boxes[i].Width * boxes[i].Height;
             if (area == 0) return;
-            if (area > (long)W * H / 2) { Present(); return; }   // mostly everything changed: one full update is cheaper
+            if (area > (long)W * H * 3 / 4) { Present(); return; }   // nearly everything changed: one full update is cheaper
 
             g.Flush(FlushIntention.Sync);
             IntPtr screenDc = GetDC(IntPtr.Zero);
@@ -254,6 +333,7 @@ namespace JuleHygge
                 Marshal.WriteInt32(ulwDirty, 0, boxes[i].Left); Marshal.WriteInt32(ulwDirty, 4, boxes[i].Top);
                 Marshal.WriteInt32(ulwDirty, 8, boxes[i].Right); Marshal.WriteInt32(ulwDirty, 12, boxes[i].Bottom);
                 ok = UpdateLayeredWindowIndirect(Handle, ref info);
+                profSent += (long)boxes[i].Width * boxes[i].Height; profCalls++;
             }
             ReleaseDC(IntPtr.Zero, screenDc);
             if (!ok) Present();   // fall back to a full update if partial updates are not supported
@@ -265,24 +345,6 @@ namespace JuleHygge
             memset(pixels, 0, new UIntPtr((ulong)W * (ulong)H * 4));
         }
 
-        unsafe void ClearRects(List<Rectangle> rects)
-        {
-            g.Flush(FlushIntention.Sync);
-            uint* buf = (uint*)pixels.ToPointer();
-            foreach (var r in rects)
-            {
-                int x0 = Math.Max(0, r.Left), x1 = Math.Min(W, r.Right);
-                int y0 = Math.Max(0, r.Top), y1 = Math.Min(H, r.Bottom);
-                if (x0 >= x1 || y0 >= y1) continue;
-                int n = x1 - x0;
-                for (int y = y0; y < y1; y++)
-                {
-                    uint* p = buf + (long)y * W + x0;
-                    for (int i = 0; i < n; i++) p[i] = 0;
-                }
-            }
-        }
-
         // ------------------------------------------------------------------ én frame
         public void Frame(float dt)
         {
@@ -291,14 +353,17 @@ namespace JuleHygge
             // With "pause on fullscreen" off, a fullscreen app hides the taskbar, so the snow piles up at the
             // very bottom of the screen instead (nisser, snowman and plow follow the ground automatically).
             groundY = fullscreen ? H : taskbarY;
+            keptChanged.Clear();
             if (fullscreen && cfg.PauseFullscreen)
             {
-                if (!paused) { ClearAll(); Present(); paused = true; prevDirty.Clear(); lightsShown = false; }
+                if (!paused) { ClearAll(); Present(); paused = true; prevDirty.Clear(); }
                 return;
             }
-            if (paused) { paused = false; fullPresent = true; }
+            if (paused) { paused = false; RepaintAll(); }
+            // The band comes and goes with power-save mode: the snow starts over where it now falls.
+            if (Band != lastBand) { lastBand = Band; flakes.Clear(); rain.Clear(); }
 
-
+            if (Prof) { profMark = System.Diagnostics.Stopwatch.GetTimestamp(); profFrames++; }
             Petals = c.Muertos;
             Confetti = c.Nytaar || c.Karneval;
             CarnivalForm = c.Karneval ? c.Carnival : 0;
@@ -307,36 +372,47 @@ namespace JuleHygge
             UpdatePlow(dt);
             UpdateNisser(dt);
             if (IsPrimary && cfg.Snowman && c.Christmas) UpdateBuild(dt);
+            P(0);
 
-            // Clear what was drawn last frame. If that touched the lights strip, the strip must be redrawn.
+            // What seldom changes is kept as pictures (LayerKept.cs) and drawn again only when it has changed.
+            RefreshLedges();
+            P(8);
+            RefreshLights(dt);
+            P(9);
+            RefreshGround();
+            P(10);
+
+            // Where something was drawn in the last frame, or a kept picture changed, the frame goes back to the
+            // kept pictures: the snow on the windows, and the light string over it (so everything that moves
+            // passes in front of both).
             var cleared = prevDirty;
-            ClearRects(cleared);
-            var lightsRect = new Rectangle(0, 0, W, LightsHeight);
-            bool lightsDamaged = false;
-            foreach (var r in cleared) if (r.IntersectsWith(lightsRect)) { lightsDamaged = true; break; }
+            Restore(cleared);
+            Restore(keptChanged);
+            GroundSlabs(cleared, keptChanged);
+            P(2);
 
-            presentOnly.Clear();
-            // Snow on other windows sits on those windows, so the light string and everything that moves
-            // (Santa, sparks, nisser) is drawn over it. In power-save mode the strip is not cleared every frame,
-            // so clear it before the snow when the lights are drawn again (they are blended over the snow).
-            bool lightsDraw = false;
-            if (cfg.Lights)
-            {
-                lightsDraw = PrepareLights(dt, lightsDamaged);
-                if (lightsDraw && PS) { ClearRects(new List<Rectangle> { lightsRect }); presentOnly.Add(lightsRect); }
-            }
-            else if (lightsShown) { Mark(0, 0, W, LightsHeight); lightsShown = false; }
-            DrawLedges();
-            if (lightsDraw) DrawLightsStrip();
+            // behind the pile
+            int behindFrom = dirty.Count;
+            DrawLedgeExtras();
             DrawSantaAndSparks();
             if (IsPrimary && cfg.Kite && c.Autumn) DrawKite(dt); else kiteSet = false;
             if (IsPrimary && cfg.Snowman) DrawSnowman(); else SnowmanPos = PointF.Empty;
-            DrawGround();
+            behindPile.Clear();
+            for (int i = behindFrom; i < dirty.Count; i++) behindPile.Add(dirty[i]);
+            P(3);
+            LayGround();
+            P(4);
+            // in front of it
             foreach (var n in nisser) if (n.Magic <= 0) DrawNisse(n);
             DrawPlow();
+            DrawGifts();
             DrawRain();   // behind the leaves
+            P(5);
             DrawSnow();
-            PresentRegions(cleared, dirty, presentOnly);
+            P(6);
+            CheckFrame();
+            PresentRegions(cleared, dirty, keptChanged, slabs);
+            P(7);
 
             cleared.Clear();
             prevDirty = dirty;
@@ -354,9 +430,10 @@ namespace JuleHygge
             // (leaves are much bigger than flakes, so far fewer are needed)
             if (c.Leaves) flakesWanted *= c.Nytaar || c.Karneval ? 0.4f : 0.2f;   // (confetti is smaller than a leaf: twice as many)
             float logicalArea = W * (float)H / (dpiScale * dpiScale);
-            // Snow covers the whole screen also in power-save mode (like macOS); power-save only lowers the frame rate.
+            // In power-save mode the snow only covers the band above the taskbar, a little denser there.
+            float areaShare = Band ? (groundY - BandTop) / H * 1.3f : 1f;
             // SnowIntensity makes the amount drift slowly between ~60% and ~140% of the chosen level.
-            int target = c.SnowOn ? (int)(flakesWanted * Math.Min(2f, logicalArea / (1920f * 1080f)) * c.SnowIntensity) : 0;
+            int target = c.SnowOn ? (int)(flakesWanted * Math.Min(2f, logicalArea / (1920f * 1080f)) * c.SnowIntensity * areaShare) : 0;
             // nye fnug kommer ind fra toppen; overskydende fnug forsvinder først når de lander
             int add = flakes.Count == 0 ? target : Math.Max(1, target / 60);
             for (int i = 0; i < add && flakes.Count < target; i++) flakes.Add(NewFlake(flakes.Count == 0 || c.Time < 1f));
@@ -454,7 +531,8 @@ namespace JuleHygge
             f.R = (1f + depth * depth * 3.5f) * S;
             f.Vy = (25f + depth * 55f + Rnd() * 15f) * S * (c.EffectiveSnowLevel == 2 ? 1.5f : 1f);
             f.X = rnd.Next(-50, W + 50);
-            f.Y = anywhere ? Rnd() * groundY : -10 - Rnd() * 60;
+            float top = SnowTop;
+            f.Y = anywhere ? top + Rnd() * (groundY - top) : top - 10 - Rnd() * 60;
             f.Phase = Rnd() * 6.28f;
             f.Sway = (8 + Rnd() * 20) * S;
             f.SwaySpd = 0.5f + Rnd() * 1.2f;
@@ -613,37 +691,45 @@ namespace JuleHygge
             int y0 = Math.Max(0, (int)(cy - reach)), y1 = Math.Min(bh - 1, (int)(cy + reach) + 1);
             if (x0 > x1 || y0 > y1) return;
             float k = LeafPx / size, mid = LeafPx * 0.5f - 0.5f;
-            float cs = (float)Math.Cos(rot) * k, sn = (float)Math.Sin(rot) * k;
+            double cs = Math.Cos(rot) * k, sn = Math.Sin(rot) * k;
+            // This is the innermost loop of every theme but Christmas, so it is done in whole numbers: the place in
+            // the leaf's picture is stepped along the row in 16.16 fixed point, and the four nearest points are
+            // mixed two colour channels at a time (their weights add up to 256).
+            int stepU = (int)Math.Round(cs * 65536), stepV = (int)Math.Round(sn * 65536);
+            uint limit = (uint)((LeafPx - 1) << 16), al = (uint)Math.Max(0, Math.Min(255, alpha));
+            if (al == 0) return;
+            double dx0 = x0 + 0.5 - cx;
             fixed (int* sp = sprite)
             {
                 for (int y = y0; y <= y1; y++)
                 {
-                    float dy = y + 0.5f - cy;
+                    double dy = y + 0.5 - cy;
+                    int u = (int)Math.Floor((dx0 * cs + dy * sn + mid) * 65536), v = (int)Math.Floor((dy * cs - dx0 * sn + mid) * 65536);
                     uint* row = buf + (long)y * bw;
-                    for (int x = x0; x <= x1; x++)
+                    for (int x = x0; x <= x1; x++, u += stepU, v -= stepV)
                     {
-                        float dx = x + 0.5f - cx;
-                        float u = dx * cs + dy * sn + mid, v = dy * cs - dx * sn + mid;
-                        if (u < 0 || v < 0 || u >= LeafPx - 1 || v >= LeafPx - 1) continue;
-                        int iu = (int)u, iv = (int)v;
-                        int* p = sp + iv * LeafPx + iu;
+                        if ((uint)u >= limit || (uint)v >= limit) continue;
+                        int* p = sp + (v >> 16) * LeafPx + (u >> 16);
                         uint a = (uint)p[0], b = (uint)p[1], cc = (uint)p[LeafPx], d = (uint)p[LeafPx + 1];
                         if (((a | b | cc | d) >> 24) == 0) continue;
-                        float fu = u - iu, fv = v - iv;
-                        float wa = (1 - fu) * (1 - fv), wb = fu * (1 - fv), wc = (1 - fu) * fv, wd = fu * fv;
-                        float f = alpha / 255f;
-                        int sa = (int)((((a >> 24) & 0xFF) * wa + ((b >> 24) & 0xFF) * wb + ((cc >> 24) & 0xFF) * wc + ((d >> 24) & 0xFF) * wd) * f);
-                        if (sa <= 0) continue;
-                        int sr = (int)((((a >> 16) & 0xFF) * wa + ((b >> 16) & 0xFF) * wb + ((cc >> 16) & 0xFF) * wc + ((d >> 16) & 0xFF) * wd) * f);
-                        int sg = (int)((((a >> 8) & 0xFF) * wa + ((b >> 8) & 0xFF) * wb + ((cc >> 8) & 0xFF) * wc + ((d >> 8) & 0xFF) * wd) * f);
-                        int sb = (int)(((a & 0xFF) * wa + (b & 0xFF) * wb + (cc & 0xFF) * wc + (d & 0xFF) * wd) * f);
+                        uint fu = (uint)(u >> 8) & 0xFF, fv = (uint)(v >> 8) & 0xFF;
+                        uint wd = (fu * fv + 128) >> 8, wb = fu - wd, wc = fv - wd, wa = 256 - fu - fv + wd;
+                        uint rb = (((a & 0x00FF00FF) * wa + (b & 0x00FF00FF) * wb + (cc & 0x00FF00FF) * wc + (d & 0x00FF00FF) * wd) >> 8) & 0x00FF00FF;
+                        uint ag = (((a >> 8) & 0x00FF00FF) * wa + ((b >> 8) & 0x00FF00FF) * wb + ((cc >> 8) & 0x00FF00FF) * wc + ((d >> 8) & 0x00FF00FF) * wd) & 0xFF00FF00;
+                        if (al != 255)
+                        {
+                            rb = rb * al + 0x00800080; rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+                            uint t = (ag >> 8) * al + 0x00800080; ag = (t + ((t >> 8) & 0x00FF00FF)) & 0xFF00FF00;
+                        }
+                        uint s = rb | ag, sa = s >> 24;
+                        if (sa == 0) continue;
                         uint o = row[x];
-                        int inv = 255 - sa;
-                        uint da = (uint)(sa + (((o >> 24) & 0xFF) * inv) / 255);
-                        uint dr = (uint)(sr + (((o >> 16) & 0xFF) * inv) / 255);
-                        uint dg = (uint)(sg + (((o >> 8) & 0xFF) * inv) / 255);
-                        uint db = (uint)(sb + ((o & 0xFF) * inv) / 255);
-                        row[x] = (da << 24) | (dr << 16) | (dg << 8) | db;
+                        if (o == 0 || sa == 255) { row[x] = s; continue; }
+                        // premultiplied "over": the leaf + what is there * (255 - alpha) / 255
+                        uint inv = 255 - sa;
+                        uint orb = (o & 0x00FF00FF) * inv + 0x00800080; orb = ((orb + ((orb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+                        uint oag = ((o >> 8) & 0x00FF00FF) * inv + 0x00800080; oag = (oag + ((oag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
+                        row[x] = s + (orb | oag);
                     }
                 }
             }
@@ -654,12 +740,16 @@ namespace JuleHygge
         {
             g.Flush(FlushIntention.Sync);
             uint* buf = (uint*)pixels.ToPointer();
+            // (in power-save mode they fade in over the top of the band, as the flakes do)
+            float top = Band ? BandTop : -1000f, fadeLen = 90 * S;
             foreach (var f in flakes)
             {
                 float size = f.R * 2.6f;
-                if (f.Y < -size) continue;
+                if (f.Y < -size || f.Y < top) continue;
+                int a = Band ? (int)(f.A * Math.Min(1f, (f.Y - top) / fadeLen)) : f.A;
+                if (a <= 0) continue;
                 Mark(f.X - size * 0.71f, f.Y - size * 0.71f, size * 1.42f, size * 1.42f);
-                BlendLeaf(buf, W, H, LeafSprite(f.Kind), f.X, f.Y, size, f.Rot, f.A);
+                BlendLeaf(buf, W, H, LeafSprite(f.Kind), f.X, f.Y, size, f.Rot, a);
             }
             float ox = ScreenBounds.X, oy = ScreenBounds.Y;
             foreach (var cl in c.Clumps)
@@ -742,39 +832,31 @@ namespace JuleHygge
 
         // The piles on the windows are made of leaves too: single leaves over the dark fill, from the pile's top
         // down to where it hangs below the window's edge. (Sizes in the window snow's own unit, Ledge.U.)
-        unsafe void DrawLedgeLeaves()
+        // (Into the window's kept picture, as its pile: see DrawLedge.)
+        unsafe void DrawLedgeLeaves(Ledge l, Picture pic)
         {
             g.Flush(FlushIntention.Sync);
-            uint* buf = (uint*)pixels.ToPointer();
+            uint* buf = (uint*)pic.Pixels.ToPointer();
             float ox = ScreenBounds.X, oy = ScreenBounds.Y, u = Ledge.U;
             float size = 13 * u, across = 6 * u, down = 4.5f * u;
-            foreach (var l in c.LedgeList)
+            float edge = l.Settled.Top - oy;
+            int id = (int)(l.Id & 0xFFFF);
+            foreach (var seg in l.Visible)
             {
-                bool dragged = l.Moving && l.Rect.Size == l.Settled.Size;
-                if (!l.HasSnow || dragged) continue;
-                if (l.Settled.Right <= ox || l.Settled.Left >= ox + W || l.Settled.Top <= oy || l.Settled.Top > oy + H) continue;
-                float edge = l.Settled.Top - oy;
-                int id = (int)(l.Id & 0xFFFF);
-                foreach (var seg in l.Visible)
+                float x0 = Math.Max(seg[0], ox), x1 = Math.Min(seg[1], ox + W);
+                if (x1 - x0 < 4) continue;
+                int column = (int)(x0 / across);
+                for (float x = x0; x <= x1; x += across, column++)
                 {
-                    float x0 = Math.Max(seg[0], ox), x1 = Math.Min(seg[1], ox + W);
-                    if (x1 - x0 < 4) continue;
-                    float top = 0, low = 0;
-                    int column = (int)(x0 / across);
-                    for (float x = x0; x <= x1; x += across, column++)
+                    float h = l.HeightAt(x), d = l.HangAt(x);
+                    if (h <= 0.4f * u) continue;
+                    int rows = (int)((h + d) / down);
+                    for (int row = 0; row <= rows; row++)
                     {
-                        float h = l.HeightAt(x), d = l.HangAt(x);
-                        if (h <= 0.4f * u) continue;
-                        top = Math.Max(top, h); low = Math.Max(low, d);
-                        int rows = (int)((h + d) / down);
-                        for (int row = 0; row <= rows; row++)
-                        {
-                            float p = Chance(column, row + id), q = Chance(row + 31, column), t = Chance(column + 7, row + 3);
-                            float y = edge - h + row * down + (p - 0.5f) * 3 * u - size * 0.1f;
-                            BlendLeaf(buf, W, H, LeafSprite((int)(p * 9973)), x - ox + (q - 0.5f) * across, y, size * (0.75f + 0.5f * q), t * 6.28f, 255);
-                        }
+                        float p = Chance(column, row + id), q = Chance(row + 31, column), t = Chance(column + 7, row + 3);
+                        float y = edge - h + row * down + (p - 0.5f) * 3 * u - size * 0.1f;
+                        BlendLeaf(buf, pic.W, pic.H, LeafSprite((int)(p * 9973)), x - ox + (q - 0.5f) * across - pic.X, y - pic.Y, size * (0.75f + 0.5f * q), t * 6.28f, 255);
                     }
-                    if (top > 0) Mark(x0 - ox - size, edge - top - size, x1 - x0 + 2 * size, top + low + 2 * size);
                 }
             }
         }
@@ -814,6 +896,8 @@ namespace JuleHygge
             int y0 = Math.Max(0, (int)(cy - r - 1)), y1 = Math.Min(H - 1, (int)(cy + r + 1));
             if (x0 > x1 || y0 > y1) return;
             uint* buf = (uint*)pixels.ToPointer();
+            // (the square root is only needed along the soft rim, and most flakes fall over nothing)
+            float outer = (r + 0.5f) * (r + 0.5f), inner = r > 0.5f ? (r - 0.5f) * (r - 0.5f) : 0;
             for (int y = y0; y <= y1; y++)
             {
                 float dy = y + 0.5f - cy;
@@ -821,18 +905,19 @@ namespace JuleHygge
                 for (int x = x0; x <= x1; x++)
                 {
                     float dx = x + 0.5f - cx;
-                    float cov = r + 0.5f - (float)Math.Sqrt(dx * dx + dy * dy);
-                    if (cov <= 0) continue;
-                    if (cov > 1) cov = 1;
-                    int a = (int)(alpha * cov);
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 >= outer) continue;
+                    int a = d2 <= inner ? alpha : (int)(alpha * (r + 0.5f - (float)Math.Sqrt(d2)));
                     if (a <= 0) continue;
-                    uint d = row[x];
-                    int inv = 255 - a;
-                    uint da = (uint)(a + (((d >> 24) & 0xFF) * inv) / 255);
-                    uint dr = (uint)(a + (((d >> 16) & 0xFF) * inv) / 255);
-                    uint dg = (uint)(a + (((d >> 8) & 0xFF) * inv) / 255);
-                    uint db = (uint)(a + ((d & 0xFF) * inv) / 255);
-                    row[x] = (da << 24) | (dr << 16) | (dg << 8) | db;
+                    uint d = row[x], white = (uint)a * 0x01010101u;
+                    if (d == 0) { row[x] = white; continue; }
+                    // white over what is there: a + d * (255 - a) / 255, two channels at a time
+                    uint inv = (uint)(255 - a);
+                    uint rb = (d & 0x00FF00FF) * inv + 0x00800080;
+                    rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+                    uint ag = ((d >> 8) & 0x00FF00FF) * inv + 0x00800080;
+                    ag = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
+                    row[x] = white + (rb | ag);
                 }
             }
         }
@@ -841,11 +926,14 @@ namespace JuleHygge
         {
             if (c.Leaves) { DrawLeaves(); return; }
             g.Flush(FlushIntention.Sync);
+            // In power-save mode flakes fade in over the top of the snow band instead of popping into view.
+            float top = Band ? BandTop : -1000f, fadeLen = 90 * S;
             foreach (var f in flakes)
             {
-                if (f.Y < -f.R * 2) continue;
+                if (f.Y < -f.R * 2 || f.Y < top) continue;
                 Mark(f.X - f.R, f.Y - f.R, f.R * 2, f.R * 2);
-                if (!f.Crystal) BlendDot(f.X, f.Y, f.R, f.A);
+                int a = Band ? (int)(f.A * Math.Min(1f, (f.Y - top) / fadeLen)) : f.A;
+                if (!f.Crystal && a > 0) BlendDot(f.X, f.Y, f.R, a);
             }
             // clumps falling off a window that went away
             float ox = ScreenBounds.X, oy = ScreenBounds.Y;
@@ -857,27 +945,84 @@ namespace JuleHygge
                 Mark(x - r, y - r, r * 2, r * 2);
                 BlendDot(x, y, r, 242);
             }
+            // The crystals (three crossing lines, turning as they fall) are laid in as small pictures: drawing the
+            // lines with GDI+ in every frame cost more than all the round flakes together.
             foreach (var f in flakes)
             {
-                if (!f.Crystal || f.Y < -f.R * 2) continue;
-                int alpha = f.A;
+                if (!f.Crystal || f.Y < -f.R * 2 || f.Y < top) continue;
+                int alpha = Band ? (int)(f.A * Math.Min(1f, (f.Y - top) / fadeLen)) : f.A;
                 if (alpha < 60) continue;
-                var pen = flakePens[Math.Max(0, Math.Min(15, (alpha - 60) / 13))];
-                pen.Width = Math.Max(1f, 0.9f * S);
+                var pic = CrystalPic(f.R, f.Rot);
+                int px = (int)Math.Round(f.X) - pic.W / 2, py = (int)Math.Round(f.Y) - pic.H / 2;
+                Mark(px, py, pic.W, pic.H);
+                BlendWhite(pic, px, py, 60 + Math.Max(0, Math.Min(15, (alpha - 60) / 13)) * 13);
+            }
+        }
+
+        // A crystal's picture: four sizes (a crystal is 5.2 to 7.2 S across its arm) and sixteen turns of the 60
+        // degrees in which its shape comes round again. White at full strength; BlendWhite gives it its alpha.
+        const int CrystalSizes = 4, CrystalTurns = 16;
+        Picture[] crystalPics;
+
+        Picture CrystalPic(float r, float rot)
+        {
+            const float least = 5.184f, most = 7.2f, sixth = (float)(Math.PI / 3);
+            int size = Math.Max(0, Math.Min(CrystalSizes - 1, (int)((r / S - least) / (most - least) * CrystalSizes)));
+            float m = rot % sixth;
+            if (m < 0) m += sixth;
+            int turn = Math.Max(0, Math.Min(CrystalTurns - 1, (int)(m / sixth * CrystalTurns)));
+            if (crystalPics == null) crystalPics = new Picture[CrystalSizes * CrystalTurns];
+            var pic = crystalPics[size * CrystalTurns + turn];
+            if (pic != null) return pic;
+            float arm = S * (least + (size + 0.5f) * (most - least) / CrystalSizes), width = Math.Max(1f, 0.9f * S);
+            int half = (int)Math.Ceiling(arm + width / 2 + 1);
+            pic = crystalPics[size * CrystalTurns + turn] = new Picture(2 * half + 1, 2 * half + 1);
+            using (var pg = pic.Begin())
+            using (var pen = new Pen(Color.White, width))
                 for (int k = 0; k < 3; k++)
                 {
-                    float a = f.Rot + k * 1.0472f;
-                    float dx = (float)Math.Cos(a) * f.R, dy = (float)Math.Sin(a) * f.R;
-                    g.DrawLine(pen, f.X - dx, f.Y - dy, f.X + dx, f.Y + dy);
+                    float a = (turn + 0.5f) * sixth / CrystalTurns + k * 1.0472f;
+                    float dx = (float)Math.Cos(a) * arm, dy = (float)Math.Sin(a) * arm;
+                    pg.DrawLine(pen, half - dx, half - dy, half + dx, half + dy);
+                }
+            return pic;
+        }
+
+        // Lays a white picture over the frame at x, y, as strong as `alpha` (0 to 255) where the picture is solid.
+        unsafe void BlendWhite(Picture pic, int x, int y, int alpha)
+        {
+            int l = Math.Max(0, x), t = Math.Max(0, y), r = Math.Min(W, x + pic.W), b = Math.Min(H, y + pic.H);
+            if (l >= r || t >= b || alpha <= 0) return;
+            uint* buf = (uint*)pixels.ToPointer();
+            uint* src = (uint*)pic.Pixels.ToPointer();
+            for (int yy = t; yy < b; yy++)
+            {
+                uint* row = buf + (long)yy * W;
+                uint* s = src + (long)(yy - y) * pic.W - x;
+                for (int xx = l; xx < r; xx++)
+                {
+                    uint sa = s[xx] >> 24;
+                    if (sa == 0) continue;
+                    uint a = (sa * (uint)alpha + 127) / 255;
+                    if (a == 0) continue;
+                    uint d = row[xx], white = a * 0x01010101u;
+                    if (d == 0) { row[xx] = white; continue; }
+                    uint inv = 255 - a;
+                    uint rb = (d & 0x00FF00FF) * inv + 0x00800080;
+                    rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+                    uint ag = ((d >> 8) & 0x00FF00FF) * inv + 0x00800080;
+                    ag = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
+                    row[xx] = white + (rb | ag);
                 }
             }
         }
 
         // Snow piles on other apps' window edges that cross this screen (WindowSnow.cs), with the drape hanging
         // down over the edge. Only stretches where snow has actually landed are drawn (no thin line on bare edges).
-        void DrawLedges()
+        // (This draws one window's pile into its kept picture: RefreshLedges in LayerKept.cs keeps one per window
+        // and has it drawn again only when the pile has changed.)
+        void DrawLedge(Ledge l, Picture pic)
         {
-            if (!cfg.WindowSnow || c.LedgeList.Count == 0) return;
             float ox = ScreenBounds.X, oy = ScreenBounds.Y, step = Ledge.Step, u = Ledge.U;
             var xs = new List<float>();
             var hs = new List<float>();
@@ -887,40 +1032,39 @@ namespace JuleHygge
             using (var fill = new SolidBrush(autumn ? PileFillNow : Color.FromArgb(245, 248, 252, 255)))
             using (var line = new Pen(Color.FromArgb(autumn ? 0 : 110, 170, 200, 230), 1.2f * u))
             {
-                foreach (var l in c.LedgeList)
+                float baseY = l.Settled.Top - oy;
+                Action flush = () =>
                 {
-                    // a window dragged around (same size) takes its snow along, so the pile is hidden until it settles;
-                    // a window that shrinks (minimize) or is resized leaves the snow where it was until it is gone
-                    bool dragged = l.Moving && l.Rect.Size == l.Settled.Size;
-                    if (!l.HasSnow || dragged) continue;
-                    if (l.Settled.Right <= ox || l.Settled.Left >= ox + W || l.Settled.Top <= oy || l.Settled.Top > oy + H) continue;
-                    float baseY = l.Settled.Top - oy;
-                    Action flush = () =>
+                    if (xs.Count >= 2) DrawLedgeRun(xs, hs, ds, baseY, fill, line);
+                    xs.Clear(); hs.Clear(); ds.Clear();
+                };
+                foreach (var seg in l.Visible)
+                {
+                    float x0 = Math.Max(seg[0], ox), x1 = Math.Min(seg[1], ox + W);
+                    if (x1 - x0 < 4) continue;
+                    float x = x0;
+                    for (; x <= x1; x += step)
                     {
-                        if (xs.Count >= 2) DrawLedgeRun(xs, hs, ds, baseY, fill, line);
-                        xs.Clear(); hs.Clear(); ds.Clear();
-                    };
-                    foreach (var seg in l.Visible)
-                    {
-                        float x0 = Math.Max(seg[0], ox), x1 = Math.Min(seg[1], ox + W);
-                        if (x1 - x0 < 4) continue;
-                        float x = x0;
-                        for (; x <= x1; x += step)
+                        float h = l.HeightAt(x), d = l.HangAt(x);
+                        if (h > 0.6f * u || d > 0.6f * u)
                         {
-                            float h = l.HeightAt(x), d = l.HangAt(x);
-                            if (h > 0.6f * u || d > 0.6f * u)
-                            {
-                                // start and end each stretch on the edge itself, so the pile tapers off
-                                if (xs.Count == 0) { xs.Add(Math.Max(x0, x - step) - ox); hs.Add(0); ds.Add(0); }
-                                xs.Add(x - ox); hs.Add(h); ds.Add(d);
-                            }
-                            else if (xs.Count > 0) { xs.Add(x - ox); hs.Add(0); ds.Add(0); flush(); }
+                            // start and end each stretch on the edge itself, so the pile tapers off
+                            if (xs.Count == 0) { xs.Add(Math.Max(x0, x - step) - ox); hs.Add(0); ds.Add(0); }
+                            xs.Add(x - ox); hs.Add(h); ds.Add(d);
                         }
-                        if (xs.Count > 0) { xs.Add(Math.Min(x1, x) - ox); hs.Add(0); ds.Add(0); flush(); }
+                        else if (xs.Count > 0) { xs.Add(x - ox); hs.Add(0); ds.Add(0); flush(); }
                     }
+                    if (xs.Count > 0) { xs.Add(Math.Min(x1, x) - ox); hs.Add(0); ds.Add(0); flush(); }
                 }
             }
-            if (autumn) DrawLedgeLeaves();
+            if (autumn) DrawLedgeLeaves(l, pic);
+        }
+
+        // The themes' own things on the window edges move (flames, a cat's tail, a spider on its thread), so they
+        // are drawn in every frame, over the kept piles and the light string.
+        void DrawLedgeExtras()
+        {
+            if (!cfg.WindowSnow || c.LedgeList.Count == 0) return;
             if (c.Muertos) DrawLedgeCandles();
             if (c.Halloween) DrawLedgeSpooks();
             if (c.Nytaar) DrawLedgeParty();
@@ -954,27 +1098,16 @@ namespace JuleHygge
             if (maxD > Ledge.U) g.DrawCurve(line, low, 0.5f);
         }
 
-        void DrawGround()
-        {
-            if (c.Leaves) { DrawLeafPile(); return; }
-            float max = 0;
-            for (int i = 0; i < heap.Length; i++) if (heap[i] > max) max = heap[i];
-            if (max < 0.5f) return;
-            Mark(0, groundY - max - 4 * S, W, max + 8 * S);
-            var pts = new PointF[heap.Length + 2];
-            for (int i = 0; i < heap.Length; i++) pts[i] = new PointF(i * HeapStep, groundY - heap[i]);
-            pts[heap.Length] = new PointF(W, groundY + 1);
-            pts[heap.Length + 1] = new PointF(0, groundY + 1);
-            using (var b = new SolidBrush(Color.FromArgb(245, 248, 252, 255))) g.FillPolygon(b, pts);
-            using (var p = new Pen(Color.FromArgb(110, 170, 200, 230), 1.5f * S))
-            {
-                var top = new PointF[heap.Length];
-                Array.Copy(pts, top, heap.Length);
-                g.DrawLines(p, top);
-            }
-        }
+        // (The pile at the bottom is a kept picture: RefreshGround in LayerKept.cs has the snow pile written by
+        // RasterGround and a leaf pile laid out by DrawLeafPile, and LayGround lays it into the frame.)
 
         // ------------------------------------------------------------------ julemanden og gnister
+        // How far the flyer reaches above and below its own point, in its own units. The geese's wings reach higher
+        // than Santa's sleigh and the witch's bats fly lower: both left a trail behind them before (found by the
+        // self-check, 2026-11-29).
+        float FlyerTop { get { return c.Autumn ? 150 : 135; } }
+        float FlyerBottom { get { return c.Halloween ? 82 : 60; } }
+
         void DrawSantaAndSparks()
         {
             float ox = ScreenBounds.X, oy = ScreenBounds.Y;
@@ -1036,7 +1169,7 @@ namespace JuleHygge
             // Santa's height would have put it)
             if (c.Karneval) sy = groundY - HeapAt(Math.Max(0, Math.Min(W - 1, sx))) + S;
             if (sx < -330 * sc || sx > W + 330 * sc || sy < -150 * sc || sy > H + 150 * sc) return;
-            Mark(sx - 330 * sc, sy - 135 * sc, 660 * sc, 195 * sc);
+            Mark(sx - 330 * sc, sy - FlyerTop * sc, 660 * sc, (FlyerTop + FlyerBottom) * sc);
 
             var st = g.Save();
             g.TranslateTransform(sx, sy);
@@ -1181,8 +1314,10 @@ namespace JuleHygge
             SnowmanPos = new PointF(ScreenBounds.X + x, ScreenBounds.Y + y);
             // (the glow of the lanterns on New Year's clock reaches a little wider than the other themes' figures)
             // (and the feather fans of carnival's float wider still)
-            float half = c.Karneval ? 80 : c.Nytaar ? 72 : 62;
-            Mark(x - half * S, y - 135 * S, 2 * half * S, 142 * S);
+            // (and the glow of Halloween's lit pumpkins reaches 78 to the sides and 29 below the ground: outside the
+            // field it built up frame by frame into an orange haze, found by the self-check 2026-11-29)
+            float half = c.Karneval || c.Halloween ? 80 : c.Nytaar ? 72 : 62, below = c.Halloween ? 34 : 7;
+            Mark(x - half * S, y - 135 * S, 2 * half * S, (135 + below) * S);
 
             var st = g.Save();
             g.TranslateTransform(x, y);
@@ -1243,6 +1378,7 @@ namespace JuleHygge
                         if (heap[i] > residue) { c.Plow.Pushed += heap[i] - residue; heap[i] = residue; }
                 }
             }
+            PlowGifts(sc);
             if (PlowOnScreen)
             {
                 float gy = groundY - HeapAt(plowX) + S;
@@ -1603,6 +1739,7 @@ namespace JuleHygge
             bool gather = c.GatherAtClock && IsPrimary && !SnowmanPos.IsEmpty;
             float clockX = SnowmanPos.X - ScreenBounds.X;
             if (!gather) MeetNisser();
+            SendForGifts();   // (a gift Santa dropped goes to the nearest nisse with free hands, see Gifts.cs)
             for (int place = 0; place < nisser.Count; place++)
             {
                 var n = nisser[place];
@@ -1656,6 +1793,8 @@ namespace JuleHygge
                     n.T += dt;
                     continue;
                 }
+                // on its way to a gift Santa dropped
+                if (n.Fetch != null && FetchGift(n, dt)) continue;
                 // Wrap at 200π (a whole number of periods for both the wave and the hat sway) so the
                 // float never grows large enough to lose precision during long uptimes.
                 n.T += dt;
@@ -1745,7 +1884,7 @@ namespace JuleHygge
 
         static bool FreeToMeet(Nisse n)
         {
-            return n.State == 0 && n.Magic <= 0 && n.MeetTimer <= 0 && n.MeetCooldown <= 0 && !n.Entering && !n.Leaving && !n.Crossing;
+            return n.State == 0 && n.Magic <= 0 && n.MeetTimer <= 0 && n.MeetCooldown <= 0 && !n.Entering && !n.Leaving && !n.Crossing && n.Fetch == null;
         }
 
         // A puff of sparkles where a nisse vanishes or reappears by magic.
@@ -1954,45 +2093,10 @@ namespace JuleHygge
             Color.FromArgb(255, 60, 60), Color.FromArgb(60, 220, 90), Color.FromArgb(255, 200, 60),
             Color.FromArgb(80, 150, 255), Color.FromArgb(255, 110, 200) };
 
-        // Updates the cached strip; returns true when it must be drawn this frame (see DrawLightsStrip).
-        bool PrepareLights(float dt, bool damaged)
-        {
-            int lh = LightsHeight;
-            if (lightsBmp == null || lightsBmp.Width != W || lightsBmp.Height != lh)
-            {
-                if (lightsBmp != null) lightsBmp.Dispose();
-                lightsBmp = new Bitmap(W, lh, PixelFormat.Format32bppPArgb);
-                lightsTimer = 0;
-            }
-            lightsTimer -= dt;
-            bool rerendered = false;
-            if (lightsTimer <= 0)
-            {
-                lightsTimer = PS ? 0.25f : 0.1f;   // the twinkle is slow, so 4 updates/s is enough in power-save mode
-                using (var lg = Graphics.FromImage(lightsBmp))
-                {
-                    lg.SmoothingMode = SmoothingMode.AntiAlias;
-                    lg.Clear(Color.Transparent);
-                    RenderLights(lg);
-                }
-                rerendered = true;
-            }
-            // Normal mode redraws the strip every frame. Power-save mode leaves it in the buffer and only
-            // draws it again when it changed or something else cleared part of it.
-            bool draw = !PS || rerendered || damaged || !lightsShown;
-            if (!PS) Mark(0, 0, W, lh);
-            lightsShown = true;
-            return draw;
-        }
-
-        // Blends the strip over what is already drawn (the strip area was cleared earlier this frame).
-        void DrawLightsStrip()
-        {
-            g.CompositingMode = CompositingMode.SourceOver;
-            g.DrawImageUnscaled(lightsBmp, 0, 0);
-        }
-
-        void RenderLights(Graphics lg)
+        // The string itself, into its kept picture (RefreshLights in LayerKept.cs draws it at the rate it twinkles).
+        // Without `bulbs` only what never changes is drawn: the wire, and carnival's garland under it (the bulbs
+        // are then laid over it as small pictures, see RenderBulbs).
+        void RenderLights(Graphics lg, bool bulbs = true)
         {
             if (c.Autumn) { RenderGarland(lg); return; }
             if (c.Muertos) { RenderPapelPicado(lg); return; }
@@ -2017,22 +2121,29 @@ namespace JuleHygge
 
                     for (int b = 0; b < perSpan; b++, idx++)
                     {
+                        if (!bulbs) continue;
                         float u = (b + 0.5f) / perSpan;
                         float bx = x0 + u * span, by = top + sag * (1 - (2 * u - 1) * (2 * u - 1));
-                        Color col = BulbColors[idx % BulbColors.Length];
                         float br = 0.55f + 0.45f * (float)Math.Sin(c.Time * (1.3 + (idx * 37 % 10) * 0.12) + idx * 1.7);
-                        float w = 7 * S, h = 11 * S;
-                        using (var glow = new SolidBrush(Color.FromArgb((int)(70 * br), col)))
-                            lg.FillEllipse(glow, bx - 13 * S, by + 1 * S, 26 * S, 26 * S);
-                        lg.FillRectangle(socket, bx - 2.5f * S, by, 5 * S, 4 * S);
-                        Color bc = Color.FromArgb(255,
-                            (int)(col.R * (0.5f + 0.5f * br)), (int)(col.G * (0.5f + 0.5f * br)), (int)(col.B * (0.5f + 0.5f * br)));
-                        using (var bulb = new SolidBrush(bc)) lg.FillEllipse(bulb, bx - w / 2, by + 3 * S, w, h);
-                        using (var shine = new SolidBrush(Color.FromArgb((int)(160 * br), 255, 255, 255)))
-                            lg.FillEllipse(shine, bx - w / 4, by + 5 * S, w / 3, h / 3);
+                        DrawBulb(lg, bx, by, BulbColors[idx % BulbColors.Length], br);
                     }
                 }
             }
+        }
+
+        // One bulb hanging from (bx, by) on the wire, lit `br` (0.1 to 1): its glow, the socket, the bulb and its shine.
+        void DrawBulb(Graphics lg, float bx, float by, Color col, float br)
+        {
+            float w = 7 * S, h = 11 * S;
+            using (var glow = new SolidBrush(Color.FromArgb((int)(70 * br), col)))
+                lg.FillEllipse(glow, bx - 13 * S, by + 1 * S, 26 * S, 26 * S);
+            using (var socket = new SolidBrush(Color.FromArgb(255, 30, 70, 40)))
+                lg.FillRectangle(socket, bx - 2.5f * S, by, 5 * S, 4 * S);
+            Color bc = Color.FromArgb(255,
+                (int)(col.R * (0.5f + 0.5f * br)), (int)(col.G * (0.5f + 0.5f * br)), (int)(col.B * (0.5f + 0.5f * br)));
+            using (var bulb = new SolidBrush(bc)) lg.FillEllipse(bulb, bx - w / 2, by + 3 * S, w, h);
+            using (var shine = new SolidBrush(Color.FromArgb((int)(160 * br), 255, 255, 255)))
+                lg.FillEllipse(shine, bx - w / 4, by + 5 * S, w / 3, h / 3);
         }
     }
 }

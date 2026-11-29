@@ -277,12 +277,14 @@ namespace JuleHygge
         void UpdateRain(float dt)
         {
             float strength = c.Autumn && c.SnowOn && !NoRain ? Math.Max(0, Math.Min(1, c.SnowAmount - 1)) : 0;
-            int target = (int)(strength * (PS ? 70 : 130) * Math.Min(2f, W * (float)H / (1920f * 1080f)));
+            // (in power-save mode it rains only in the band above the taskbar, where the leaves fall)
+            float top = SnowTop;
+            int target = (int)(strength * (PS ? 70 : 130) * Math.Min(2f, W * (float)H / (1920f * 1080f)) * (Band ? (groundY - top) / H * 1.3f : 1f));
             for (int add = Math.Max(1, target / 30); add > 0 && rain.Count < target; add--)
             {
                 var d = new RainDrop();
                 d.X = -100 + Rnd() * (W + 200);
-                d.Y = rain.Count < target / 2 ? Rnd() * groundY : -Rnd() * 80 * S;
+                d.Y = rain.Count < target / 2 ? top + Rnd() * (groundY - top) : top - Rnd() * 80 * S;
                 d.Speed = (620 + Rnd() * 260) * S;
                 rain.Add(d);
             }
@@ -296,7 +298,7 @@ namespace JuleHygge
                 if (d.Y >= groundY - HeapAt(d.X))
                 {
                     if (rain.Count > target) { rain.RemoveAt(k); continue; }
-                    d.X = -100 + Rnd() * (W + 200); d.Y = -Rnd() * 80 * S;
+                    d.X = -100 + Rnd() * (W + 200); d.Y = top - Rnd() * 80 * S;
                 }
                 rain[k] = d;
             }
@@ -312,9 +314,10 @@ namespace JuleHygge
             using (var pen = new Pen(C(190, 215, 240, 107), 1.7f * S))
             {
                 pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round;
+                float top = Band ? BandTop : -1000f;
                 foreach (var d in rain)
                 {
-                    if (d.Y <= -20 * S || d.X < -10 * S || d.X > W + 10 * S) continue;
+                    if (d.Y <= -20 * S || d.Y - dy < top || d.X < -10 * S || d.X > W + 10 * S) continue;
                     Mark(Math.Min(d.X - dx, d.X + dx) - S, d.Y - dy - S, Math.Abs(dx) * 2 + 2 * S, dy * 2 + 2 * S);
                     g.DrawLine(pen, d.X - dx, d.Y - dy, d.X + dx, d.Y + dy);
                 }

@@ -36,7 +36,7 @@ namespace JuleHygge
         }
 
         // Test flags run the app directly, without the restart supervisor.
-        static readonly string[] TestFlags = { "--kalender", "--julemand", "--sneplov", "--effekt", "--lyd-test" };
+        static readonly string[] TestFlags = { "--kalender", "--julemand", "--sneplov", "--effekt", "--lyd-test", "--indstillinger" };
 
         // The exe path at start; captured once because an update renames the running file.
         public static string ExePath;
@@ -139,6 +139,13 @@ namespace JuleHygge
                 AppDomain.CurrentDomain.UnhandledException += (s, e) => ErrorLog.Write(e.ExceptionObject as Exception);
                 var controller = new Controller();
                 if (Array.IndexOf(args, "--kalender") >= 0) controller.ShowCalendar();
+                // --indstillinger opens the settings window at start; --indstillinger=N on page N (0 = the first).
+                foreach (var a in args)
+                {
+                    int pageNo;
+                    if (a == "--indstillinger") controller.ShowSettings(0);
+                    else if (a.StartsWith("--indstillinger=") && int.TryParse(a.Substring(16), out pageNo)) controller.ShowSettings(pageNo);
+                }
                 // --sneplov sends the snow plow after 3 s; --sneplov=N after N seconds (handy for testing).
                 foreach (var a in args)
                 {
@@ -255,6 +262,8 @@ namespace JuleHygge
         public float Magic, MagicTo;
         public int ZoneBumps;
         public System.Drawing.Color Tunic, Mitten, Gift;
+        // The dropped gift this nisse is on its way to pick up (see Gifts.cs).
+        public GiftDrop Fetch;
         // Who this walker is, where a theme's walkers are people who differ in more than their clothes (New Year's
         // guests: skin, hair, hat, dress or jacket). It never changes, whatever is handed over at a meeting.
         public readonly int Look = LookRnd.Next(8);

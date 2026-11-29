@@ -14,7 +14,8 @@ Ett litet julöverlägg för Windows, macOS och Linux: snön faller över skrivb
 
 - Överlägget är genomskinligt och du klickar rakt igenom det, så det stör inte ditt arbete.
 - Det fungerar på **alla skärmar**. Jultomten flyger över skärmar som står bredvid varandra.
-- **Menyn:** högerklicka på snöflingan vid klockan i Windows och Linux, eller klicka på den i menyraden på macOS, för inställningarna och julkalendern. Där kan allt slås på och av.
+- **Menyn:** högerklicka på snöflingan vid klockan i Windows och Linux, eller klicka på den i menyraden på macOS, för inställningarna och julkalendern. Där kan allt slås på och av. I Windows har menyn det snabba (temat, skicka tomten, paus), och *Inställningar...* öppnar ett fönster med allt det andra.
+- **Kortkommandon (Windows):** några tangenter fungerar från alla program och kan ändras i inställningsfönstret. `Ctrl+Alt+Shift+H` döljer allt direkt och stänger av ljudet tills du trycker igen (praktiskt när du delar skärm); andra skickar tomten eller snöplogen, slår på och av ljudet och öppnar inställningarna.
 - **Julkalender:** från den 1 december kan du öppna en ny lucka varje dag. Bakom luckorna finns skämt, mystips och julfakta, och vissa luckor sätter igång en effekt: jultomten, snöstorm, fest eller stjärnregn.
 - **Snögubbe:** tre barn bygger en snögubbe på aktivitetsfältet på ungefär en kvart: de rullar snöbollarna, lyfter dem på varandra och ger den ögon, morotsnäsa, knappar, armar, ett leende, halsduk och mössa. När den är klar jublar de och har snöbollskrig, och några minuter senare kommer snöplogen och kör över den. Sedan går barnen till ett annat ställe och börjar om.
 - **Snöplog:** kör ut och röjer snön när drivan blir hög.
