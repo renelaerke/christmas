@@ -80,7 +80,7 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `JULE_FPS=N` | fixed frame rate (for measurements) |
 | `JULE_STEADY=1` | keeps the snowfall at exactly the chosen amount (so two measurements can be compared) |
 | `JULE_CHECK=1` | self-check of the drawing: every 7th frame is put together again from nothing and compared pixel by pixel (`CHECK` lines in the debug log; `JULE_CHECK_DUMP=DIR` saves the places that differ) |
-| `JULE_DEEPSNOW=1` | starts with a full snow drift (for testing the snow plow) |
+| `JULE_DEEPSNOW=1` | starts with a full snow drift (for testing the snow plow), and with snow lying on the windows |
 | `JULE_NISSE_SECONDS=N` | nisser arrive/leave every N seconds |
 | `JULE_NO_SUPERVISOR=1` | runs without the restart supervisor (test flags also skip it) |
 | `JULE_UPDATE_VERSION=x.y.z` | pretends to be this version when checking for updates |
