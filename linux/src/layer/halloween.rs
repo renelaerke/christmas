@@ -195,7 +195,7 @@ pub(super) struct SpookPose {
 /// little above the ground; the others are children dressed up for trick or treat, a small witch or a small
 /// pumpkin. Drawn like a nisse: feet at (0, 0), y up is negative, facing right.
 pub(super) fn spook(cr: &Context, pose: SpookPose) {
-    if pose.tunic % 2 == 0 {
+    if pose.tunic.is_multiple_of(2) {
         ghost(cr, pose);
     } else {
         treater(cr, pose);
@@ -641,7 +641,7 @@ pub(super) fn sleeping_bats(cr: &Context, w: f64, s: f64) {
     let mut n = 0usize;
     let mut x0 = -span * 0.3;
     while x0 < w {
-        for k in (0..12usize).filter(|k| k % 3 != 1 && (n + k) % 2 == 0) {
+        for k in (0..12usize).filter(|k| k % 3 != 1 && (n + k).is_multiple_of(2)) {
             let u = (k as f64 + 0.5) / 12.0;
             let (x, y) = (x0 + u * span, top + sag * (1.0 - (2.0 * u - 1.0) * (2.0 * u - 1.0)));
             let size = (0.8 + ((n * 7 + k) % 4) as f64 * 0.12) * s;

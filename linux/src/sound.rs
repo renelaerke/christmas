@@ -1364,7 +1364,7 @@ fn decode_wav(d: &[u8]) -> Option<Vec<f32>> {
     let mono: Vec<f32> = data
         .chunks_exact(2 * channels)
         .map(|frame| {
-            let sum: i32 = frame.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as i32).sum();
+            let sum: i32 = frame.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as i32).sum();
             sum as f32 / channels as f32 / 32768.0
         })
         .collect();

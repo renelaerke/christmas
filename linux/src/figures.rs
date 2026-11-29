@@ -152,7 +152,8 @@ pub struct Figures {
     /// comes exactly half the times. `JULE_HALLOWEEN_PLOV=heks` or `=spoegelser` fixes it for tests.
     pub ghosts_blow: bool,
     plow_forms: Vec<bool>,
-    /// How near this trip passes (0.5 far .. 1.2 near; 1 at Christmas): far geese call more quietly.
+    /// How near this trip passes (0.5 far .. 1.2 near; 0.85 .. 1.15 at Christmas, 1 for carnival's truck): far geese
+    /// call more quietly.
     pub flyer_depth: f32,
     /// New Year (set by the controller): the flyer in Santa's place is a volley of rockets. Each rises from the
     /// bottom of a screen with a tail of sparks and bursts in a band across the top into one soft bloom of
@@ -276,9 +277,12 @@ impl Figures {
         }
         let target = &screens[self.rng.range(0, screens.len() as i32) as usize];
         let b = target.rect;
-        // the geese pass at very different distances (as `flyerDepth` on Windows)
-        self.flyer_depth = if self.autumn || self.muertos || self.halloween { 0.5 + self.rng.f() * 0.7 } else { 1.0 };
-        let scale = target.s * self.flyer_depth;
+        // Size and pace are two separate things, each drawn per trip (as `flyerDepth` on Windows): Santa is ±15 % in
+        // size, and the flyers of the other themes pass anywhere from far off (half size) to close by. The speed
+        // never follows the size.
+        let christmas = !(self.autumn || self.muertos || self.halloween || self.karneval);
+        self.flyer_depth = if christmas { 0.85 + self.rng.f() * 0.3 } else { 0.5 + self.rng.f() * 0.7 };
+        let mut scale = target.s * self.flyer_depth;
         let y0 = b.y as f32 + b.h as f32 * (0.12 + self.rng.f() * 0.25);
         // fly over every screen at the same height
         let (mut min_x, mut max_x) = (b.x as f32, b.right() as f32);
@@ -293,10 +297,12 @@ impl Figures {
         // ±10% speed per trip (phase 4 plays the tune at the same pace)
         let pace = 0.9 + self.rng.f() * 0.2;
         let wide = if max_x - min_x > b.w as f32 * 1.5 { 1.6 } else { 1.0 };
-        let (mut x, mut speed, mut pace) = (x, 230.0 * pace * scale * wide, pace);
+        let (mut x, mut speed, mut pace) = (x, 230.0 * pace * target.s * wide, pace);
         if self.karneval {
             // the band truck: on the ground, at the ordinary size and at a walking pace; the music keeps its own
             // tempo, which is the beat the walkers step to
+            self.flyer_depth = 1.0;
+            scale = target.s;
             x = if dir > 0.0 { min_x - 260.0 * scale } else { max_x + 260.0 * scale };
             speed = 70.0 * target.s;
             pace = 1.0;

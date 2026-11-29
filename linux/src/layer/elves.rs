@@ -658,7 +658,7 @@ const ALF_TRIMS: [Argb; 4] = [rgb(205, 40, 50), rgb(46, 139, 74), rgb(235, 195, 
 fn fill_curves(cr: &cairo::Context, col: Argb, start: (f64, f64), xy: &[f64]) {
     cr.new_path();
     cr.move_to(start.0, start.1);
-    for c in xy.chunks_exact(6) {
+    for c in xy.as_chunks::<6>().0 {
         cr.curve_to(c[0], c[1], c[2], c[3], c[4], c[5]);
     }
     cr.close_path();
@@ -963,7 +963,7 @@ fn animal(cr: &cairo::Context, e: &Elf) {
     let fill_curves = |col: Argb, start: (f64, f64), xy: &[f64]| {
         cr.new_path();
         cr.move_to(start.0, start.1);
-        for c in xy.chunks_exact(6) {
+        for c in xy.as_chunks::<6>().0 {
             cr.curve_to(c[0], c[1], c[2], c[3], c[4], c[5]);
         }
         cr.close_path();
