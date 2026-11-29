@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace JuleHygge
@@ -33,22 +34,62 @@ namespace JuleHygge
         public static Font Body, Strong, Small, Title, Nav, Icons, Brand;
         public static bool HasIcons;
 
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+        [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+        [DllImport("user32.dll")] static extern int GetSystemMetricsForDpi(int index, uint dpi);
+
+        // The scale of the screen at a point (1 at 100 %, 1.75 at 175 %). The process is per-monitor DPI aware, so
+        // Windows does not stretch a window on a screen with another scaling than the primary screen's: the window
+        // must be laid out for the screen it is on. (Laid out for the primary screen's 175 %, it was 1.75 times
+        // too large on an external screen at 100 %, and taller than a 1080p screen.)
+        public static float ScaleAt(Point p)
+        {
+            try
+            {
+                uint x, y;
+                if (GetDpiForMonitor(MonitorFromPoint(new POINT { X = p.X, Y = p.Y }, 2), 0, out x, out y) == 0 && x > 0) return x / 96f;
+            }
+            catch (Exception) { }   // (no shcore.dll before Windows 8.1)
+            return SystemScale;
+        }
+
+        // The scale Windows itself uses for fonts given in points: the primary screen's.
+        static float SystemScale { get { using (var g = Graphics.FromHwnd(IntPtr.Zero)) return g.DpiY / 96f; } }
+
+        // The fonts for a window on a screen of the scale `k`. A size in points follows the primary screen's
+        // scaling whatever screen the window is on, so the sizes are corrected by the difference between the two
+        // (by exactly 1 where there is none, which is every PC with one screen or one scaling).
         public static void Init(float k)
         {
+            if (Body != null && k == K) return;
             K = k;
-            if (Body != null) return;
-            Body = new Font("Segoe UI", 10f);
-            Strong = new Font("Segoe UI Semibold", 10f);
-            Small = new Font("Segoe UI", 9f);
-            Title = new Font("Segoe UI Semibold", 17f);
-            Nav = new Font("Segoe UI", 10.5f);
-            Brand = new Font("Segoe UI Semibold", 13f);
+            foreach (var old in new[] { Body, Strong, Small, Title, Nav, Icons, Brand }) if (old != null) old.Dispose();
+            float f = k / SystemScale;
+            if (Math.Abs(f - 1) < 0.001f) f = 1;
+            Body = new Font("Segoe UI", 10f * f);
+            Strong = new Font("Segoe UI Semibold", 10f * f);
+            Small = new Font("Segoe UI", 9f * f);
+            Title = new Font("Segoe UI Semibold", 17f * f);
+            Nav = new Font("Segoe UI", 10.5f * f);
+            Brand = new Font("Segoe UI Semibold", 13f * f);
             // Windows' own icon font (Windows 10 and later). Without it the side panel just has no icons.
-            Icons = new Font("Segoe MDL2 Assets", 12f);
+            Icons = new Font("Segoe MDL2 Assets", 12f * f);
             HasIcons = Icons.Name == "Segoe MDL2 Assets";
         }
 
         public static int Px(float v) { return (int)Math.Round(v * K); }
+
+        // The width of a scroll bar on a screen of the scale the window is laid out for.
+        public static int ScrollBarWidth
+        {
+            get
+            {
+                try { int w = GetSystemMetricsForDpi(2, (uint)Math.Round(K * 96)); if (w > 0) return w; }
+                catch (Exception) { }   // (Windows 10 1607 and later)
+                return SystemInformation.VerticalScrollBarWidth;
+            }
+        }
 
         public static GraphicsPath Round(RectangleF r, float radius)
         {
