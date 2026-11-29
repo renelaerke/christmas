@@ -177,12 +177,30 @@ namespace JuleHygge
             DisposeHalloween();
             DisposeNytaar();
             DisposeKarneval();
+            DisposeGifts();
             base.OnFormClosed(e);
         }
 
         public void KeepOnTop()
         {
             SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
+        }
+
+        // Boss mode: the screen is emptied and the window taken away at once, and comes back as it was (the first
+        // frame afterwards lays everything in again, as after a pause for a fullscreen app).
+        public void Blank()
+        {
+            ClearAll();
+            Present();
+            paused = true;
+            prevDirty.Clear();
+            Hide();
+        }
+
+        public void Unblank()
+        {
+            Show();
+            KeepOnTop();
         }
 
         float Rnd() { return (float)rnd.NextDouble(); }
@@ -387,6 +405,7 @@ namespace JuleHygge
             // in front of it
             foreach (var n in nisser) if (n.Magic <= 0) DrawNisse(n);
             DrawPlow();
+            DrawGifts();
             DrawRain();   // behind the leaves
             P(5);
             DrawSnow();
@@ -1359,6 +1378,7 @@ namespace JuleHygge
                         if (heap[i] > residue) { c.Plow.Pushed += heap[i] - residue; heap[i] = residue; }
                 }
             }
+            PlowGifts(sc);
             if (PlowOnScreen)
             {
                 float gy = groundY - HeapAt(plowX) + S;
@@ -1719,6 +1739,7 @@ namespace JuleHygge
             bool gather = c.GatherAtClock && IsPrimary && !SnowmanPos.IsEmpty;
             float clockX = SnowmanPos.X - ScreenBounds.X;
             if (!gather) MeetNisser();
+            SendForGifts();   // (a gift Santa dropped goes to the nearest nisse with free hands, see Gifts.cs)
             for (int place = 0; place < nisser.Count; place++)
             {
                 var n = nisser[place];
@@ -1772,6 +1793,8 @@ namespace JuleHygge
                     n.T += dt;
                     continue;
                 }
+                // on its way to a gift Santa dropped
+                if (n.Fetch != null && FetchGift(n, dt)) continue;
                 // Wrap at 200π (a whole number of periods for both the wave and the hat sway) so the
                 // float never grows large enough to lose precision during long uptimes.
                 n.T += dt;
@@ -1861,7 +1884,7 @@ namespace JuleHygge
 
         static bool FreeToMeet(Nisse n)
         {
-            return n.State == 0 && n.Magic <= 0 && n.MeetTimer <= 0 && n.MeetCooldown <= 0 && !n.Entering && !n.Leaving && !n.Crossing;
+            return n.State == 0 && n.Magic <= 0 && n.MeetTimer <= 0 && n.MeetCooldown <= 0 && !n.Entering && !n.Leaving && !n.Crossing && n.Fetch == null;
         }
 
         // A puff of sparkles where a nisse vanishes or reappears by magic.

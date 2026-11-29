@@ -24,6 +24,8 @@ namespace JuleHygge
         public bool AutoUpdate = true;     // install new GitHub releases by itself
         public string LastVersion = "";  // the version that ran last time, to announce an update
         public string Language = "";     // the menu's language: empty = automatic, or a code such as "en" (see Lang)
+        // The global hotkeys, one per action in the order of Hotkeys.Names, as text ("Ctrl+Alt+Shift+H"; empty = none).
+        public string[] Hotkeys = (string[])JuleHygge.Hotkeys.Defaults.Clone();
         public int SnowmanSeenStage = 0;
         public int CalendarYear = 0;
         public DateTime FirstRun = DateTime.MinValue, LastDoorNotice = DateTime.MinValue;
@@ -95,6 +97,12 @@ namespace JuleHygge
             string lv; if (d.TryGetValue("LastVersion", out lv)) s.LastVersion = lv;
             string lg; if (d.TryGetValue("Language", out lg)) s.Language = lg;
             Lang.Setting = s.Language;
+            // (a key that is not in the file yet keeps its default, so the keys work right after an update)
+            for (int i = 0; i < JuleHygge.Hotkeys.Count; i++)
+            {
+                string hk;
+                if (d.TryGetValue(JuleHygge.Hotkeys.Names[i], out hk)) s.Hotkeys[i] = JuleHygge.Hotkeys.Normal(hk);
+            }
             s.SnowmanSeenStage = I(d, "SnowmanSeenStage", 0);
             s.CalendarYear = I(d, "CalendarYear", 0);
             s.FirstRun = D(d, "FirstRun");
@@ -126,7 +134,8 @@ namespace JuleHygge
                     "SnowLevel=" + SnowLevel, "NisseCount=" + NisseCount, "PowerSave=" + PowerSave, "FrameRate=" + FrameRate, "Theme=" + Theme, "Kite=" + B(Kite), "Folk=" + Folk, "Carnival=" + Carnival, "AutoUpdate=" + B(AutoUpdate), "LastVersion=" + LastVersion, "Language=" + Language,
                     "SnowmanSeenStage=" + SnowmanSeenStage, "OfrendaSeconds=" + (int)OfrendaSeconds, "CalendarYear=" + CalendarYear,
                     "FirstRun=" + Ds(FirstRun), "LastDoorNotice=" + Ds(LastDoorNotice),
-                    "OpenedDoors=" + string.Join(",", OpenedDoors.OrderBy(x => x)) });
+                    "OpenedDoors=" + string.Join(",", OpenedDoors.OrderBy(x => x)),
+                    string.Join(Environment.NewLine, Enumerable.Range(0, JuleHygge.Hotkeys.Count).Select(i => JuleHygge.Hotkeys.Names[i] + "=" + Hotkeys[i])) });
                 if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
                 else File.Move(tmp, FilePath);
             }

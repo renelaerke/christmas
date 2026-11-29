@@ -14,7 +14,8 @@ A small Christmas overlay for Windows, macOS and Linux: snow falls over your des
 
 - The overlay is see-through and you click straight through it, so it does not get in the way of your work.
 - It works on **all screens**. Santa flies across screens that stand side by side.
-- **The menu:** right-click the snowflake icon by the clock on Windows and Linux, or click it in the menu bar on macOS, for the settings and the advent calendar. Everything can be switched on and off there.
+- **The menu:** right-click the snowflake icon by the clock on Windows and Linux, or click it in the menu bar on macOS, for the settings and the advent calendar. Everything can be switched on and off there. On Windows the menu has the quick things (the theme, sending Santa, pause), and *Settings...* opens a window with everything else.
+- **Keyboard shortcuts (Windows):** a few keys work from any program, and can be changed in the settings window. `Ctrl+Alt+Shift+H` hides everything at once and mutes the sound until you press it again (handy when you share your screen); others send Santa or the snow plow, switch the sound, and open the settings.
 - **Advent calendar:** from 1 December you can open a new door every day. Behind the doors are jokes, cosy tips and Christmas facts, and some doors set off an effect: Santa, a blizzard, a party or a shower of stars.
 - **Snowman:** three children build a snowman on the taskbar in about a quarter of an hour: they roll the balls, lift them onto each other and give it eyes, a carrot nose, buttons, arms, a smile, a scarf and a hat. When it is finished they cheer and have a snowball fight, and a few minutes later the snow plow comes by and runs it down. Then the children go somewhere else and start again.
 - **Snow plow:** drives out and clears the snow when the pile gets high.

@@ -533,6 +533,7 @@ namespace JuleHygge
                     if (groundOn) Lay(groundPic, 0, 0, W, H, false);
                     foreach (var nn in nisser) if (nn.Magic <= 0) DrawNisse(nn);
                     DrawPlow();
+                    DrawGifts();
                     DrawRain();
                     DrawSnow();
                     g.Flush(FlushIntention.Sync);

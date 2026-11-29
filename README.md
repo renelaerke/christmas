@@ -14,7 +14,8 @@ Et lille juleoverlay til Windows, macOS og Linux: snevejr, sne der lægger sig p
 
 - Overlayet er gennemsigtigt, og man kan klikke igennem det, så det forstyrrer ikke arbejdet.
 - Det virker på **alle skærme**. Julemanden flyver hen over de skærme, der står ved siden af hinanden.
-- Højreklik på snefnug-ikonet ved uret for **indstillinger** og **julekalenderen**. Dobbeltklik på ikonet kalder julemanden frem.
+- Højreklik på snefnug-ikonet ved uret for **indstillinger** og **julekalenderen**. Dobbeltklik på ikonet kalder julemanden frem. På Windows har menuen det hurtige (tema, send julemanden, pause), og *Indstillinger...* åbner et vindue med alt det andet.
+- **Genvejstaster (Windows):** Nogle få taster virker fra alle programmer og kan ændres i indstillingsvinduet. `Ctrl+Alt+Shift+H` skjuler alt med det samme og slår lyden fra, til du trykker igen (praktisk, når du deler skærm); andre sender julemanden eller sneploven, slår lyden til og fra og åbner indstillingerne.
 - **Julekalender:** Fra 1. december kan du åbne en ny låge hver dag. Bag lågerne er der vittigheder, hyggetips og julefakta, og nogle låger sætter gang i en effekt: julemanden, snestorm, nissefest eller stjerneregn. Du får en besked ved uret, når dagens låge er klar.
 - **Snemand:** Tre børn bygger en snemand på proceslinjen. De ruller sneboldene, løfter dem op på hinanden og giver den øjne, gulerodsnæse, knapper, arme, smil, halstørklæde og hue. Det tager omkring et kvarter. Når den er færdig, jubler de og holder sneboldkamp, og et par minutter senere kommer sneploven og kører den ned. Så går børnene et andet sted hen og begynder forfra.
 - **Temaer:** Menuen "Tema" har også *Efterår* (blade for sne, trækgæs for julemanden, en høstak med fugleskræmsel for snemanden) og *De dødes dag* (Día de los Muertos: kronblade fra tagetes, calacas i sombrero, monarksommerfugle, papel picado og en ofrenda, der får ét trin for hver time, programmet kører) og *Halloween* (blade, spøgelser og udklædte børn, en heks på kost med flagermus efter sig, en lyskæde med små græskarlygter, sorte katte på vinduerne og tre græskarlygter, der skæres ud ét trin i timen). Og *Nytår* (konfetti og serpentiner, festgæster i papirhatte, raketter, vimpler og papirlanterner, et stort ur, der viser klokken og pyntes ét trin i timen, og nedtælling til midnat med et ekstra brag ved årsskiftet). Der er også *Karneval* (Rios sambaoptog: konfetti og fjer, dansere, trommeslagere og fanebærere, der går i takt, en orkesterbil, tukaner på vinduerne og en karnevalsvogn, der bygges ét trin i timen); Windows og Linux har det ikke endnu.
@@ -22,6 +23,12 @@ Et lille juleoverlay til Windows, macOS og Linux: snevejr, sne der lægger sig p
 - **Sprog:** Menuen vises på computerens sprog, når der er en oversættelse til det (dansk, engelsk, svensk, tysk, hollandsk, italiensk, spansk (også mexicansk), fransk, portugisisk (også brasiliansk)), og ellers på engelsk. Du kan vælge et andet under *Sprog / Language* i menuen. Julekalenderen og beskederne er indtil videre kun på dansk. Et nyt sprog er en ny fil: se [assets/sprog/README.md](assets/sprog/README.md).
 - **Nisser eller alfer:** Hvem der går på skærmen, følger sprog og land: nisser i Norden, Wichtel i Tyskland, Østrig og Schweiz, kabouters i Holland, päkapikud i Estland og julealfer i resten af verden. Du kan vælge andre under *Nisser eller alfer* i menuen.
 - Indstillingerne gemmes i `%APPDATA%\JuleHygge\settings.ini`.
+
+### Windows only
+- **Settings window** (tray menu *Indstillinger...*, or `Ctrl+Alt+Shift+O`): every option on seven pages (theme, weather, characters, sound, display and power, hotkeys, general), in the colours of the theme that is on and in the menu's language. The theme page shows each theme as a small picture made of its own leaves, petals or confetti. A change takes effect at once and is saved. The tray menu keeps the quick actions: the calendar, sending Santa and the plow, the theme, pause, settings and quit.
+- **Global hotkeys** (`RegisterHotKey`), by default `Ctrl+Alt+Shift+` H (boss mode), S (send Santa), P (send the plow), M (sound on/off) and O (settings); each can be given another key, or none, on the hotkey page. A key another program already has is named in a notice at start and marked on the page; the other keys still work.
+- **Boss mode** (the H key, or *Pause (skjul alt)* in the tray menu): every overlay is emptied and hidden at once, the frames stop (no CPU or GPU use) and the sound is muted, until it is switched off again. The tray icon turns grey with a pause sign. It is never saved: the app always starts unpaused.
+- **Santa drops gifts** (Christmas theme): one to three on each trip. A gift sails down under a small parachute and lies on the snow; the nearest nisse with free hands walks over and picks it up, the plow pushes it along instead of driving through it, and a gift nobody fetches fades away after two minutes (at most five lie on a screen).
 
 ### Also on Windows (ported from the macOS version)
 - **Organic variation:** snowfall drifts slowly between ~60% and ~140% of the chosen amount, and every 1½–3 minutes a nisse walks in or out (at most ±2 from the chosen count).
@@ -59,6 +66,9 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | Flag / environment variable | Effect |
 |---|---|
 | `--kalender` | opens the advent calendar at start |
+| `--indstillinger` / `--indstillinger=N` | opens the settings window at start, on page N (0 = the first) |
+| `JULE_OFFSCREEN=1` | the settings window opens outside every screen and takes no focus (for pictures of it in tests) |
+| `JULE_GIFTS=N` | N gifts sail down over the primary screen right after start, without Santa |
 | `--julemand` | sends Santa right away |
 | `--sneplov` / `--sneplov=N` | sends the snow plow after 3 / N seconds |
 | `--effekt=N` | calendar effect: 1 Santa, 2 blizzard, 3 nisse party, 4 star shower, 5 everything |
@@ -86,6 +96,10 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `src/Controller.cs` | Bakkeikon og menu, hovedløkke, julemanden, effekter, daglige beskeder |
 | `src/Layer.cs` | Ét gennemsigtigt overlay-vindue pr. skærm: sne, nisser, julelys, snemand |
 | `src/LayerKept.cs` | What seldom changes is kept as pictures between frames (the light string, the snow on window edges, the pile), and the self-check of the drawing |
+| `src/SettingsWindow.cs`, `src/SettingsControls.cs` | The settings window: its pages and options, and the controls it is drawn with (switches, theme cards, key fields) in the theme's colours |
+| `src/LayerPreview.cs` | The small picture of each theme on its card in the settings window |
+| `src/Hotkeys.cs`, `src/Shortcuts.cs` | Global hotkeys (registering them, keys as text), and what they do: boss mode, the sound key |
+| `src/Gifts.cs` | The gifts Santa drops: falling, lying, fetched by a nisse, pushed by the plow |
 | `src/Calendar.cs` | Julekalender-vinduet og indholdet bag lågerne |
 | `src/Settings.cs` | Indlæsning og gemning af indstillinger |
 | `src/Sound.cs` | Sound synthesis (jingle, snow plow) and `waveOut` playback on its own thread |
