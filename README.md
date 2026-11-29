@@ -68,6 +68,7 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `--kalender` | opens the advent calendar at start |
 | `--indstillinger` / `--indstillinger=N` | opens the settings window at start, on page N (0 = the first) |
 | `JULE_OFFSCREEN=1` | the settings window opens outside every screen and takes no focus (for pictures of it in tests) |
+| `JULE_UI_SCALE=1.75` | the settings window is laid out for that screen scaling, whatever the screen's own is |
 | `JULE_GIFTS=N` | N gifts sail down over the primary screen right after start, without Santa |
 | `--julemand` | sends Santa right away |
 | `--sneplov` / `--sneplov=N` | sends the snow plow after 3 / N seconds |

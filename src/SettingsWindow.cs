@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace JuleHygge
@@ -18,18 +20,23 @@ namespace JuleHygge
         // `page`: the page to show, counted from 0 (-1 = leave it where it is).
         public void ShowSettings(int page = -1)
         {
-            if (settings == null || settings.IsDisposed) settings = new SettingsForm(this);
+            // JULE_OFFSCREEN=1 (for pictures of the window in tests): it opens outside every screen and takes no focus.
+            bool offscreen = Environment.GetEnvironmentVariable("JULE_OFFSCREEN") == "1";
+            if (settings == null || settings.IsDisposed)
+            {
+                // The window opens in the middle of the screen the mouse is on, laid out for that screen's scaling.
+                var area = offscreen ? new Rectangle(-30000, -30000, 0, 0) : Screen.FromPoint(Cursor.Position).WorkingArea;
+                float scale = Ui.ScaleAt(new Point(area.X + area.Width / 2, area.Y + area.Height / 2));
+                // JULE_UI_SCALE=1.75 (tests): the window is laid out for that scaling, whatever the screen's is.
+                float forced;
+                if (float.TryParse(Environment.GetEnvironmentVariable("JULE_UI_SCALE"), NumberStyles.Float, CultureInfo.InvariantCulture, out forced)
+                    && forced >= 0.5f && forced <= 5) scale = forced;
+                settings = new SettingsForm(this, scale, area);
+                settings.Quiet = offscreen;
+            }
             if (page >= 0) settings.ShowPage(page);
             settings.ApplyTexts();
-            // JULE_OFFSCREEN=1 (for pictures of the window in tests): it opens outside every screen and takes no focus.
-            if (Environment.GetEnvironmentVariable("JULE_OFFSCREEN") == "1")
-            {
-                settings.StartPosition = FormStartPosition.Manual;
-                settings.Location = new Point(-30000, -30000);
-                settings.Quiet = true;
-                settings.Show();
-                return;
-            }
+            if (offscreen) { settings.Show(); return; }
             settings.Show();
             if (settings.WindowState == FormWindowState.Minimized) settings.WindowState = FormWindowState.Normal;
             // (briefly topmost, so the window comes to the front also when Windows will not hand over the focus)
@@ -121,42 +128,118 @@ namespace JuleHygge
                 return new Wording { Text = () => c.ThemeText(jul, efteraar, muertos, folk), Shown = () => c.ThemeShows(jul, efteraar, muertos) };
             }
 
-            public SettingsForm(Controller controller)
+            // The screen area the window opens in the middle of (empty: where it is put, for a test picture), the
+            // size its inside is to have, and true while everything is being built.
+            readonly Rectangle area;
+            Size wanted;
+            bool building;
+
+            // `scale`: the scaling of the screen the window opens on (1 at 100 %).
+            public SettingsForm(Controller controller, float scale, Rectangle openIn)
             {
                 c = controller;
-                float k;
-                using (var gr = CreateGraphics()) k = gr.DpiX / 96f;
-                Ui.Init(k);
-                Ui.Now = Ui.Themes[Math.Max(0, Math.Min(Ui.Themes.Length - 1, Cfg.Theme))];
-                Font = Ui.Body;
+                area = openIn;
                 FormBorderStyle = FormBorderStyle.FixedSingle;
                 MaximizeBox = false;
-                StartPosition = FormStartPosition.CenterScreen;
+                StartPosition = FormStartPosition.Manual;
                 Icon = c.AppIcon;
-                BackColor = Ui.Paper;
-                ClientSize = new Size(Ui.Px(860), Ui.Px(640));
                 KeyPreview = true;
 
-                nav.SetBounds(0, 0, Ui.Px(214), ClientSize.Height);
                 nav.Glyphs = PageGlyphs;
                 nav.NameOf = i => Lang.T(PageNames[i]);
                 nav.Brand = "Jule-hygge";
                 nav.Logo = c.AppIcon.ToBitmap();
                 nav.Changed += (s, e) => ShowPage(nav.Selected);
                 Controls.Add(nav);
-                content.SetBounds(nav.Width, 0, ClientSize.Width - nav.Width, ClientSize.Height);
-                content.BackColor = Ui.Paper;
                 Controls.Add(content);
 
-                ThemePage();
-                Weather();
-                Characters();
-                Sound();
-                DisplayAndPower();
-                HotkeyPage();
-                General();
-                ShowPage(0);
+                Build(scale);
+                // (on the right screen from the start, so the window is made with that screen's scaling)
+                Location = area.Width > 0 ? new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2) : area.Location;
+            }
+
+            // Builds every page for a screen of the given scaling: at first, and again when the window is dragged
+            // to a screen with another scaling.
+            void Build(float scale)
+            {
+                int shown = nav.Selected;
+                building = true;
+                try
+                {
+                    SuspendLayout();
+                    foreach (var old in pages.ToArray()) old.Dispose();
+                    pages.Clear();
+                    parts.Clear();
+                    appliers.Clear();
+                    Ui.Init(scale);
+                    Ui.Now = Ui.Themes[Math.Max(0, Math.Min(Ui.Themes.Length - 1, Cfg.Theme))];
+                    Font = Ui.Body;
+                    BackColor = content.BackColor = Ui.Paper;
+                    wanted = new Size(Ui.Px(860), Ui.Px(640));
+                    ClientSize = wanted;
+                    FitClient();
+                    PlaceParts();
+
+                    ThemePage();
+                    Weather();
+                    Characters();
+                    Sound();
+                    DisplayAndPower();
+                    HotkeyPage();
+                    General();
+                    ResumeLayout();
+                }
+                finally { building = false; }
+                ShowPage(shown);
                 ApplyTexts();
+            }
+
+            void PlaceParts()
+            {
+                nav.SetBounds(0, 0, Ui.Px(214), ClientSize.Height);
+                content.SetBounds(nav.Width, 0, ClientSize.Width - nav.Width, ClientSize.Height);
+            }
+
+            // Gives the window's inside exactly the size wanted. (Windows Forms works the border and the title bar
+            // out for the primary screen's scaling; on a screen with another one they have another size.)
+            void FitClient()
+            {
+                if (!IsHandleCreated) return;
+                var d = wanted - ClientSize;
+                if (!d.IsEmpty) Size = Size + d;
+            }
+
+            protected override void OnLoad(EventArgs e)
+            {
+                base.OnLoad(e);
+                var before = ClientSize;
+                FitClient();
+                if (ClientSize != before) { PlaceParts(); ApplyTexts(); }
+                if (area.Width > 0) Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
+            }
+
+            [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+            protected override void WndProc(ref Message m)
+            {
+                // WM_DPICHANGED: the window was dragged to a screen with another scaling. Everything is built again
+                // for it, at the place Windows suggests (which keeps the window under the mouse).
+                if (m.Msg == 0x02E0)
+                {
+                    float scale = ((int)((long)m.WParam & 0xFFFF)) / 96f;
+                    if (scale >= 0.5f && Math.Abs(scale - Ui.K) > 0.01f && !building)
+                    {
+                        Point at = Location;
+                        if (m.LParam != IntPtr.Zero) { var r = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT)); at = new Point(r.Left, r.Top); }
+                        Build(scale);
+                        Location = at;
+                        var before = ClientSize;
+                        FitClient();
+                        if (ClientSize != before) { PlaceParts(); ApplyTexts(); }
+                    }
+                    return;
+                }
+                base.WndProc(ref m);
             }
 
             public void ShowPage(int index)
@@ -170,7 +253,7 @@ namespace JuleHygge
             // and the window in the colours of the theme that is on.
             public void ApplyTexts()
             {
-                if (IsDisposed) return;
+                if (IsDisposed || building) return;
                 applying = true;
                 try
                 {
@@ -187,7 +270,7 @@ namespace JuleHygge
             void Arrange(int index)
             {
                 var panel = pages[index];
-                int margin = Ui.Px(26), width = content.Width - 2 * margin - SystemInformation.VerticalScrollBarWidth;
+                int margin = Ui.Px(26), width = content.Width - 2 * margin - Ui.ScrollBarWidth;
                 var scrolled = panel.AutoScrollPosition;
                 int y = Ui.Px(22);
                 bool was = applying;
@@ -200,7 +283,7 @@ namespace JuleHygge
                     else if (head != null) head.Arrange(width);
                     else if (part is ThemeCards) part.Size = new Size(width, ((ThemeCards)part).NeededHeight(width));
                     if (row != null && !row.Wanted) continue;
-                    part.Location = new Point(margin + scrolled.X, y + scrolled.Y);
+                    part.Location = new Point(margin + scrolled.X - (head != null ? head.Inset : 0), y + scrolled.Y);
                     y += part.Height + (head != null ? Ui.Px(14) : Ui.Px(8));
                 }
                 applying = was;
@@ -225,7 +308,7 @@ namespace JuleHygge
             // A setter run by a control: saved at once, and everything that may depend on it is brought up to date.
             void Changed(Action set)
             {
-                if (applying) return;
+                if (applying || building) return;
                 set();
                 Cfg.Save();
                 c.ApplyTheme();
@@ -241,20 +324,24 @@ namespace JuleHygge
 
                 public PageHead() { BackColor = Ui.Paper; }
 
+                // The head reaches a little to the left of the cards under it: the title is drawn a few pixels to
+                // the left to line up with them, and a first letter with no air on its left (V, T) was cut.
+                public int Inset { get { return Ui.Px(6); } }
+
                 public void Arrange(int width)
                 {
                     title = Title(); about = About();
                     titleH = TextRenderer.MeasureText(title, Ui.Title).Height;
                     int aboutH = TextRenderer.MeasureText(about, Ui.Body, new Size(width, 10000), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding).Height;
-                    Size = new Size(width, titleH + Ui.Px(2) + aboutH);
+                    Size = new Size(width + Inset, titleH + Ui.Px(2) + aboutH);
                     Invalidate();
                 }
 
                 protected override void OnPaint(PaintEventArgs e)
                 {
                     e.Graphics.Clear(Ui.Paper);
-                    TextRenderer.DrawText(e.Graphics, title, Ui.Title, new Point(-Ui.Px(3), 0), Ui.Text, TextFormatFlags.NoPadding);
-                    TextRenderer.DrawText(e.Graphics, about, Ui.Body, new Rectangle(0, titleH + Ui.Px(2), Width, Height - titleH), Ui.Muted, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(e.Graphics, title, Ui.Title, new Point(Inset - Ui.Px(3), 0), Ui.Text, TextFormatFlags.NoPadding);
+                    TextRenderer.DrawText(e.Graphics, about, Ui.Body, new Rectangle(Inset, titleH + Ui.Px(2), Width - Inset, Height - titleH), Ui.Muted, TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
                 }
             }
 
@@ -286,7 +373,7 @@ namespace JuleHygge
                 return Add(row);
             }
 
-            int EditorRoom { get { return content.Width - 2 * Ui.Px(26) - SystemInformation.VerticalScrollBarWidth - 2 * Ui.Px(14); } }
+            int EditorRoom { get { return content.Width - 2 * Ui.Px(26) - Ui.ScrollBarWidth - 2 * Ui.Px(14); } }
 
             // On or off.
             void Toggle(Wording name, Func<bool> get, Action<bool> set, string help = null)
