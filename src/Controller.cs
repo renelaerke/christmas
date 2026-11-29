@@ -144,6 +144,7 @@ namespace JuleHygge
             { "Lyd: bjælder og jingle når julemanden flyver", "Lyd: sambatrommer når orkesterbilen kører" },
             { "Lyd: motor, skraben og horn fra sneploven", "Lyd: koste når gadefejerne fejer" },
             { "Nisser", "Sambaoptog" }, { "Antal nisser pr. skærm", "Antal dansere pr. skærm" },
+            { "Fra - fuld sne på hele skærmen", "Fra - konfetti på hele skærmen" }, { "Til - sne kun nederst, stille blæser", "Til - konfetti kun nederst, stille blæser" },
             { "30 billeder/s - glattere sne", "30 billeder/s - glattere konfetti" }, { "Julelys", "Frynseguirlande med masker" } };
         // What the Rhineland's carnival calls differently from Rio's (laid over KarnevalTexts).
         static readonly Dictionary<string, string> RheinTexts = new Dictionary<string, string> {
@@ -189,6 +190,7 @@ namespace JuleHygge
             { "Lyd: bjælder og jingle når julemanden flyver", "Lyd: melodi til raketterne og klokkeslag ved midnat" },
             { "Lyd: motor, skraben og horn fra sneploven", "Lyd: motor og sug fra fejemaskinen" },
             { "Nisser", "Festgæster" }, { "Antal nisser pr. skærm", "Antal gæster pr. skærm" },
+            { "Fra - fuld sne på hele skærmen", "Fra - konfetti på hele skærmen" }, { "Til - sne kun nederst, stille blæser", "Til - konfetti kun nederst, stille blæser" },
             { "30 billeder/s - glattere sne", "30 billeder/s - glattere konfetti" }, { "Julelys", "Vimpler og papirlanterner" } };
         // What New Year does not have: the advent calendar and the choice of folk. (The countdown line stays: here it
         // counts down to midnight.)
@@ -207,6 +209,7 @@ namespace JuleHygge
             { "Lyd: bjælder og jingle når julemanden flyver", "Lyd: uhyggelig melodi når heksen flyver" },
             { "Lyd: motor, skraben og horn fra sneploven", "Lyd: kost eller spøgelsessus når bladene ryddes" },
             { "Nisser", "Spøgelser og udklædte børn" }, { "Antal nisser pr. skærm", "Antal spøgelser pr. skærm" },
+            { "Fra - fuld sne på hele skærmen", "Fra - blade på hele skærmen" }, { "Til - sne kun nederst, stille blæser", "Til - blade kun nederst, stille blæser" },
             { "30 billeder/s - glattere sne", "30 billeder/s - glattere løvfald" }, { "Julelys", "Lyskæde med græskar og flagermus" } };
         // Halloween's plow is one of two each run: three ghosts that blow the leaves away (true), or a witch who sweeps
         // them up (false). Which one is random, but drawn two at a time (one of each, in random order), so over time
@@ -229,11 +232,13 @@ namespace JuleHygge
         // Snowfall slowly drifts between ~60% and ~140% of the chosen amount (two slow waves of about
         // 3 and 7 minutes with random phases), so it feels organic but averages out to the chosen level.
         readonly double snowPhaseA = new Random().NextDouble() * 2 * Math.PI, snowPhaseB = new Random(7).NextDouble() * 2 * Math.PI;
+        // JULE_STEADY=1 keeps the snowfall at exactly the chosen amount, so two measurements can be compared.
+        static readonly bool Steady = Environment.GetEnvironmentVariable("JULE_STEADY") == "1";
         public float SnowIntensity
         {
             get
             {
-                if (Time < StormUntil) return 1;
+                if (Time < StormUntil || Steady) return 1;
                 return (float)(1 + 0.25 * Math.Sin(Time * 2 * Math.PI / 190 + snowPhaseA) + 0.15 * Math.Sin(Time * 2 * Math.PI / 430 + snowPhaseB));
             }
         }
@@ -529,6 +534,7 @@ namespace JuleHygge
             if (Time - fpsWindowStart >= 5)
             {
                 ErrorLog.Debug("fps " + (frameCount / (Time - fpsWindowStart)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " (wanted " + DesiredFps + ", interval " + timer.Interval + " ms)");
+                foreach (var l in layers) ErrorLog.Debug("  " + l.ProfReport());
                 frameCount = 0;
                 fpsWindowStart = Time;
             }
@@ -1428,13 +1434,16 @@ namespace JuleHygge
             menu.Items.Add(carnivalChoice);
             menu.Items.Add(new ToolStripSeparator());
 
+            // (power-save mode: snow only in a band above the taskbar, and fewer frames; see Layer.Band. The texts are macOS's.)
             var power = new ToolStripMenuItem("Strømspare");
-            string[] powerNames = { "Fra - normal billedfrekvens", "Til - færre billeder/s, stille blæser", "Kun når den bærbare kører på batteri" };
+            string[] powerNames = { "Fra - fuld sne på hele skærmen", "Til - sne kun nederst, stille blæser", "Kun når den bærbare kører på batteri" };
+            string[] powerAutumn = { "Fra - blade på hele skærmen", "Til - blade kun nederst, stille blæser", "Kun når den bærbare kører på batteri" };
+            string[] powerMuertos = { "Fra - kronblade på hele skærmen", "Til - kronblade kun nederst, stille blæser", "Kun når den bærbare kører på batteri" };
             int[] powerValues = { 1, 2, 0 };
             foreach (int pv in powerValues)
             {
                 int pvi = pv;
-                var it = new ToolStripMenuItem(powerNames[pv]);
+                var it = Themed(new ToolStripMenuItem(powerNames[pv]), powerAutumn[pv], powerMuertos[pv]);
                 it.Checked = Cfg.PowerSave == pvi;
                 it.Click += (s, e) =>
                 {

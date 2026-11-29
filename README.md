@@ -26,7 +26,7 @@ Et lille juleoverlay til Windows, macOS og Linux: snevejr, sne der lægger sig p
 ### Also on Windows (ported from the macOS version)
 - **Organic variation:** snowfall drifts slowly between ~60% and ~140% of the chosen amount, and every 1½–3 minutes a nisse walks in or out (at most ±2 from the chosen count).
 - **Across screens:** nisser walk over to a neighbouring screen about half the time, and the snow plow drives one continuous run across side-by-side screens.
-- **Frame rate menu** (12/20/30/60 fps for the calm scene, default 20); Santa and the plow are boosted to 30 fps only while they move. Power-save caps the calm scene at 12 fps; snow still covers the whole screen.
+- **Frame rate menu** (12/20/30/60 fps for the calm scene, default 20); Santa and the plow are boosted to 30 fps only while they move. **Power-save** (menu "Strømspare": on, off, or only on battery, which is the default) caps the calm scene at 12 fps and lets the snow fall only in a band above the taskbar: Windows must be handed the whole area that changed in every frame, so the smaller area is what saves power (about half the CPU and GPU load).
 - **Snow on windows** (menu "Sne på vinduerne", on by default): some flakes land on the top edge of other apps' windows, pile up, and hang down over the edge in soft lobes once deep. Snow is hidden behind windows in front, follows a moved window once it settles, and falls as clumps into the ground pile when the window is minimized or closed. Maximized and fullscreen windows carry no snow.
 - **Snowstorm drifts:** the wind carries snow along the ground and window edges into drifts at the downwind end, flakes settle in long waves, and full piles keep soft bumps on top.
 - **Nisser exchange gifts:** two nisser meeting each other stop; a gift is handed over, or swapped if both carry one.
@@ -65,12 +65,16 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `--lyd-test=DIR` | writes the synthesized sounds as WAV files (plus `summary.txt`) and quits |
 | `JULE_SETTINGS=path` | uses another settings file, so tests never change the real settings |
 | `JULE_DATE=yyyy-MM-dd` | pretends it is another date |
-| `JULE_DEBUG=1` | debug lines in `%TEMP%\julehygge-debug.log` |
+| `JULE_DEBUG=1` | debug lines in `%TEMP%\julehygge-debug.log`, among them every 5 seconds the time a frame takes on each screen, phase by phase |
 | `JULE_FPS=N` | fixed frame rate (for measurements) |
+| `JULE_STEADY=1` | keeps the snowfall at exactly the chosen amount (so two measurements can be compared) |
+| `JULE_CHECK=1` | self-check of the drawing: every 7th frame is put together again from nothing and compared pixel by pixel (`CHECK` lines in the debug log; `JULE_CHECK_DUMP=DIR` saves the places that differ) |
 | `JULE_DEEPSNOW=1` | starts with a full snow drift (for testing the snow plow) |
 | `JULE_NISSE_SECONDS=N` | nisser arrive/leave every N seconds |
 | `JULE_NO_SUPERVISOR=1` | runs without the restart supervisor (test flags also skip it) |
 | `JULE_UPDATE_VERSION=x.y.z` | pretends to be this version when checking for updates |
+
+**Measuring:** `powershell -ExecutionPolicy Bypass -File tools\measure.ps1` starts the built exe on a test settings file and prints the app's and dwm's CPU and GPU load and the time a frame takes, phase by phase (`-Set PowerSave=1` for the power-save band, `-Check` for the drawing's self-check). Close the installed app first.
 
 **Releases:** `.github/workflows/windows-build.yml` builds the exe on every push and pull request, and for a published release builds it with the tag as version (`build.ps1 -Version 1.4.0`) and attaches it. To release, run **Make release** in the Actions tab (`.github/workflows/release.yml`, or `gh workflow run release.yml -f bump=patch`): it raises the version (patch, minor or major), builds both apps, attaches them and then publishes the release, with the merged PRs listed in the notes. Merges to `main` are never released by themselves.
 
@@ -81,6 +85,7 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `src/Program.cs` | Opstart, testdato, små dataklasser |
 | `src/Controller.cs` | Bakkeikon og menu, hovedløkke, julemanden, effekter, daglige beskeder |
 | `src/Layer.cs` | Ét gennemsigtigt overlay-vindue pr. skærm: sne, nisser, julelys, snemand |
+| `src/LayerKept.cs` | What seldom changes is kept as pictures between frames (the light string, the snow on window edges, the pile), and the self-check of the drawing |
 | `src/Calendar.cs` | Julekalender-vinduet og indholdet bag lågerne |
 | `src/Settings.cs` | Indlæsning og gemning af indstillinger |
 | `src/Sound.cs` | Sound synthesis (jingle, snow plow) and `waveOut` playback on its own thread |
