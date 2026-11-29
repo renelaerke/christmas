@@ -439,7 +439,7 @@ pub(super) fn guest(cr: &Context, pose: GuestPose) {
 /// twinkles over it. Everything stays inside the bulb's own box (`lights.rs`), which is all that is restored when
 /// it twinkles.
 pub(super) fn party_bulb(cr: &Context, idx: usize, bx: f64, by: f64, s: f64, lit: Option<f64>) {
-    if idx % 2 == 0 {
+    if idx.is_multiple_of(2) {
         match lit {
             None => {
                 fill_rect(cr, rgb(70, 60, 50), bx - 2.5 * s, by, 5.0 * s, 4.0 * s);

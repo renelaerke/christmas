@@ -629,9 +629,9 @@ pub(super) fn petal_cart(cr: &Context, ph: f64, step: f64) {
         round(cr, INK, 2.0, 32.0 + kf * 3.0, -46.0 - kf * 3.6 + lift, 29.0 + kf * 3.0, -50.0 - kf * 3.6 + lift);
     }
     // the marigold garland round the neck
-    for k in 0..4 {
+    for (k, &colour) in MARIGOLD.iter().enumerate().take(4) {
         let kf = k as f64;
-        marigold(cr, 34.0 + kf * 4.0, -36.0 - kf * 5.0 + nod * kf / 4.0, 3.0, MARIGOLD[k]);
+        marigold(cr, 34.0 + kf * 4.0, -36.0 - kf * 5.0 + nod * kf / 4.0, 3.0, colour);
     }
 
     // the calaca with the broom, walking in front (its legs keep the donkey's time)
