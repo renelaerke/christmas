@@ -111,7 +111,7 @@ namespace JuleHygge
                 }
                 if (strands != null && drop.Count > 0)
                     strands.Add(new EavesStrand { X = lx, Y = ly, Drop = drop.ToArray(), Side = side.ToArray(), Idx = ids.ToArray(), Colour = cols.ToArray(),
-                        Freq = (float)(Math.PI * 2 * (0.55 + 0.35 * Hash01(k, 9) + 0.12 * (5 - drop.Count) / 5)), Phase = Hash01(k, 10) * 6.28f });
+                        Freq = (float)(Math.PI * 2 * (0.36 + 0.18 * Hash01(k, 9) + 0.08 * (5 - drop.Count) / 5)), Phase = Hash01(k, 10) * 6.28f });
             }
             return list;
         }
@@ -122,16 +122,18 @@ namespace JuleHygge
         // and lags behind, as a chain does. pts[0] is where it hangs from; pts[j] is light j.
         static void PoseStrand(EavesStrand st, double time, float wind, float s, PointF[] pts)
         {
+            // (gentle on purpose: the owner found a livelier first version jerky and violent. The swing's pace must
+            // never depend on the wind: time times a changing pace makes the phase jump when the wind changes.)
             float aw = Math.Abs(wind);
-            double gust = 0.5 + 0.5 * Math.Sin(time * 0.43 - st.X / (330 * s)) * Math.Sin(time * 0.17 + 1.3);
-            float lean = wind * 0.32f * (float)(0.65 + 0.7 * gust);
-            float amp = (float)((0.07 + 0.16 * aw) * (0.55 + 0.9 * gust));
+            double gust = 0.5 + 0.5 * Math.Sin(time * 0.31 - st.X / (420 * s)) * Math.Sin(time * 0.13 + 1.3);
+            float lean = wind * 0.16f * (float)(0.8 + 0.4 * gust);
+            float amp = (float)((0.035 + 0.055 * aw) * (0.75 + 0.5 * gust));
             float x = st.X, y = st.Y;
             pts[0] = new PointF(x, y);
             for (int j = 0; j < st.Drop.Length; j++)
             {
-                double t = time * st.Freq * (1 + 0.5 * aw) + st.Phase - j * 0.45;
-                float a = (lean + amp * (float)(Math.Sin(t) + 0.3 * Math.Sin(t * 2.7 + 1.1))) * (1 + 0.18f * j);
+                double t = time * st.Freq + st.Phase - j * 0.35;
+                float a = (lean + amp * (float)(Math.Sin(t) + 0.12 * Math.Sin(t * 1.9 + 1.1))) * (1 + 0.1f * j);
                 x += st.Side[j] + st.Drop[j] * (float)Math.Sin(a);
                 y += st.Drop[j] * (float)Math.Cos(a);
                 pts[j + 1] = new PointF(x, y);
@@ -438,12 +440,33 @@ namespace JuleHygge
                     lg.SmoothingMode = SmoothingMode.AntiAlias;
                     DrawStrands(lg, eavesStrands, c.Time, EavesWind, S, null);
                     lg.Flush(FlushIntention.Sync);
-                    DrawStrands(null, eavesStrands, c.Time, EavesWind, S, (x, y, colour, br) => LayStyleLight(KindSmall, colour, br, x, y));
+                    DrawStrands(null, eavesStrands, c.Time, EavesWind, S, (x, y, colour, br) => LayStrandLight(colour, br, x, y));
                 }
         }
 
         List<EavesStrand> eavesStrands;
         float EavesWind { get { return Math.Max(-1.5f, Math.Min(1.5f, c.Wind / 140)); } }
+
+        // A swaying light of a strand: as LayStyleLight, but placed to a quarter of a pixel (a picture for each of the
+        // 16 offsets), since a light laid at whole pixels moves in visible steps when it swings slowly.
+        Picture[] strandPics;   // by colour, brightness and offset
+
+        void LayStrandLight(int colour, float br, float x, float y)
+        {
+            int level = Math.Max(0, Math.Min(StyleLevels - 1, (int)Math.Round((br - 0.1f) / 0.9f * (StyleLevels - 1))));
+            int ax = (int)Math.Ceiling(8.5f * S) + 3;
+            float fx = (float)Math.Floor(x), fy = (float)Math.Floor(y);
+            int qx = Math.Min(3, (int)((x - fx) * 4 + 0.5f)), qy = Math.Min(3, (int)((y - fy) * 4 + 0.5f));
+            if (strandPics == null) strandPics = new Picture[3 * StyleLevels * 16];
+            int slot = ((Math.Min(2, colour) * StyleLevels + level) * 4 + qx) * 4 + qy;
+            var pic = strandPics[slot];
+            if (pic == null)
+            {
+                pic = strandPics[slot] = new Picture(2 * ax + 1, 2 * ax + 1);
+                using (var bg = pic.Begin()) DrawLightPoint(bg, ax + qx / 4f, ax + qy / 4f, KindSmall, colour, 0.1f + 0.9f * level / (StyleLevels - 1), S);
+            }
+            LayOnto(lightsPic, pic, (int)fx - ax, (int)fy - ax);
+        }
 
         // Lays one light of a form into the string's picture, from a small picture per kind, colour and brightness.
         void LayStyleLight(int kind, int colour, float br, float x, float y)
@@ -469,6 +492,7 @@ namespace JuleHygge
         void DisposeLightStyles()
         {
             if (stylePics != null) { foreach (var p in stylePics) if (p != null) p.Dispose(); stylePics = null; }
+            if (strandPics != null) { foreach (var p in strandPics) if (p != null) p.Dispose(); strandPics = null; }
         }
 
         // ------------------------------------------------------------ --lys-test
