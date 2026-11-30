@@ -71,7 +71,7 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `JULE_OFFSCREEN=1` | the settings window opens outside every screen and takes no focus (for pictures of it in tests) |
 | `JULE_UI_SCALE=1.75` | the settings window is laid out for that screen scaling, whatever the screen's own is |
 | `JULE_GIFTS=N` | N gifts sail down over the primary screen right after start, without Santa |
-| `--lys-test=DIR[,PICTURE]` | draws every form of the Christmas string (`LightStyle` 0 to 4) into one picture, on a night sky and over the upper part of the picture given; nothing is shown on the screen |
+| `--lys-test=DIR[,PICTURE]` | draws every form of the Christmas string (`LightStyle` 0 to 6) into one picture, on a night sky and over the upper part of the picture given; nothing is shown on the screen |
 | `--julemand` | sends Santa right away |
 | `--sneplov` / `--sneplov=N` | sends the snow plow after 3 / N seconds |
 | `--effekt=N` | calendar effect: 1 Santa, 2 blizzard, 3 nisse party, 4 star shower, 5 everything |
