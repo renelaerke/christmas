@@ -133,7 +133,9 @@ namespace JuleHygge
             {
                 if (!IsWindowVisible(h) || IsIconic(h)) return true;
                 uint pid; GetWindowThreadProcessId(h, out pid);
-                if (pid == myPid) return true;
+                // The app's own windows carry no snow (its layers are windows too), except its two ordinary ones:
+                // the settings window and the calendar stand on the desktop like any other program's window.
+                if (pid == myPid && !IsOwnDesktopWindow(h)) return true;
                 int ex = GetWindowLong(h, GWL_EXSTYLE);
                 if ((ex & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT)) != 0) return true;
                 if (GetWindow(h, GW_OWNER) != IntPtr.Zero && (ex & WS_EX_APPWINDOW) == 0) return true;
@@ -182,6 +184,14 @@ namespace JuleHygge
 
         // Matches the scanned windows with the existing ledges: windows that moved hide their snow until they
         // settle, and windows that are gone let their snow fall.
+        bool IsOwnDesktopWindow(IntPtr h)
+        {
+            return (settings != null && !settings.IsDisposed && settings.IsHandleCreated && settings.Handle == h)
+                || (calendar != null && !calendar.IsDisposed && calendar.IsHandleCreated && calendar.Handle == h);
+        }
+
+        static readonly bool deepLedges = Environment.GetEnvironmentVariable("JULE_DEEPSNOW") == "1";
+
         void UpdateLedges(List<WinInfo> wins)
         {
             var seen = new HashSet<long>();
@@ -205,6 +215,13 @@ namespace JuleHygge
                 {
                     l = new Ledge(w.Id, w.Rect);
                     l.Visible = w.Visible;
+                    // JULE_DEEPSNOW=1 (tests and pictures): a window starts with snow lying on it, as the ground
+                    // does, instead of after some minutes of snowfall.
+                    if (deepLedges)
+                    {
+                        for (int i = 0; i < l.Cols.Length; i++) l.Cols[i] = (5.5f + 2.5f * l.Lobe(i)) * Ledge.U;
+                        l.HasSnow = true;
+                    }
                     Ledges[w.Id] = l;
                 }
             }
