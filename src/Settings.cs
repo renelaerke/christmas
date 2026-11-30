@@ -16,8 +16,11 @@ namespace JuleHygge
         public int PowerSave = 2;          // 0 = off, 1 = always on, 2 = only on battery
         public int SoundLevel = 1;         // 0 = low, 1 = medium, 2 = high
         // The Christmas string: 0 = coloured bulbs, 1 = warm white bulbs, 2 = small warm lights, 3 = icicles,
-        // 4 = a spruce garland with lights and woven hearts (Layer.LightStyleNames, LayerLights.cs).
+        // 4 = a spruce garland with lights and woven hearts, 5 = the American string, 6 = warm lights along the eaves
+        // (Layer.LightStyleNames, LayerLights.cs).
         public int LightStyle = 0;
+        // An experiment: cluster lights round the edges of the windows on the desktop, as on a Danish house (LayerWindowLights.cs).
+        public bool WindowLights = false;
         public int FrameRate = 20;         // frames/s while the scene is calm: 12, 20, 30 or 60 (same default as macOS)
         public int Theme = 0;              // 0 = jul, 1 = efterår, 2 = de dødes dag, 3 = halloween, 4 = nytår, 5 = karneval (as macOS; see Controller.Autumn, Muertos, Halloween, Nytaar and Karneval)
         public double OfrendaSeconds = 0;  // how long the ofrenda (De dødes dag) has been built on: a step for every hour the app runs
@@ -85,6 +88,7 @@ namespace JuleHygge
             s.PlowSound = B(d, "PlowSound", s.PlowSound);
             s.SoundLevel = Math.Max(0, Math.Min(2, I(d, "SoundLevel", s.SoundLevel)));
             s.LightStyle = Math.Max(0, Math.Min(Layer.LightStyleCount - 1, I(d, "LightStyle", s.LightStyle)));
+            s.WindowLights = B(d, "WindowLights", s.WindowLights);
             s.FrameRate = I(d, "FrameRate", s.FrameRate);
             if (Array.IndexOf(new[] { 12, 20, 30, 60 }, s.FrameRate) < 0) s.FrameRate = 20;
             // (a theme this version does not have shows as Christmas)
@@ -134,7 +138,7 @@ namespace JuleHygge
                 File.WriteAllLines(tmp, new[] {
                     "Snow=" + B(Snow), "SnowGround=" + B(SnowGround), "Santa=" + B(Santa),
                     "Nisser=" + B(Nisser), "Lights=" + B(Lights), "PauseFullscreen=" + B(PauseFullscreen),
-                    "Snowman=" + B(Snowman), "AllScreens=" + B(AllScreens), "Plow=" + B(Plow), "WindowSnow=" + B(WindowSnow), "Sound=" + B(Sound), "PlowSound=" + B(PlowSound), "SoundLevel=" + SoundLevel, "LightStyle=" + LightStyle,
+                    "Snowman=" + B(Snowman), "AllScreens=" + B(AllScreens), "Plow=" + B(Plow), "WindowSnow=" + B(WindowSnow), "Sound=" + B(Sound), "PlowSound=" + B(PlowSound), "SoundLevel=" + SoundLevel, "LightStyle=" + LightStyle, "WindowLights=" + B(WindowLights),
                     "SnowLevel=" + SnowLevel, "NisseCount=" + NisseCount, "PowerSave=" + PowerSave, "FrameRate=" + FrameRate, "Theme=" + Theme, "Kite=" + B(Kite), "Folk=" + Folk, "Carnival=" + Carnival, "AutoUpdate=" + B(AutoUpdate), "LastVersion=" + LastVersion, "Language=" + Language,
                     "SnowmanSeenStage=" + SnowmanSeenStage, "OfrendaSeconds=" + (int)OfrendaSeconds, "CalendarYear=" + CalendarYear,
                     "FirstRun=" + Ds(FirstRun), "LastDoorNotice=" + Ds(LastDoorNotice),
