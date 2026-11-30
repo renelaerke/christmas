@@ -419,7 +419,9 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
             // with snow on windows the scan runs 4× a second, so piles follow moved windows and fall soon after a minimize
             // and every frame while a window with snow moves, so a minimized window drops its snow at once
             fsTimer = !cfg.windowSnow ? 1 : ledgeList.contains(where: { $0.moving && $0.hasSnow }) ? 0 : 0.25
-            let scan = Self.scanWindows()
+            // (the settings window and the calendar carry snow like any other app's window)
+            let own = Set([settingsWindow, calendarWindow].compactMap { $0?.isVisible == true ? $0!.windowNumber : nil })
+            let scan = Self.scanWindows(own: own)
             fullscreenRects = scan.fullscreen
             updateLedges(scan.ledges)
         }

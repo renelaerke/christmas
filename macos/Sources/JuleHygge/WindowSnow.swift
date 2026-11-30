@@ -98,8 +98,10 @@ extension Ledge {
 }
 
 extension Controller {
-    /// Windows that can carry snow, front to back, plus the windows that cover a whole screen.
-    static func scanWindows() -> (ledges: [(id: Int, rect: CGRect)], fullscreen: [CGRect]) {
+    /// Windows that can carry snow, front to back, plus the windows that cover a whole screen. The app's own windows
+    /// are skipped, except `own` (the window numbers of the settings window and the calendar), which stand on the
+    /// desktop like any other app's window (as on Windows since 2026-11-29, `IsOwnDesktopWindow`).
+    static func scanWindows(own: Set<Int> = []) -> (ledges: [(id: Int, rect: CGRect)], fullscreen: [CGRect]) {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return ([], []) }
         let me = ProcessInfo.processInfo.processIdentifier
         let top = NSScreen.screens.first?.frame.maxY ?? 0
@@ -107,7 +109,7 @@ extension Controller {
         var ledges: [(Int, CGRect)] = [], full: [CGRect] = []
         for w in list {
             guard (w[kCGWindowLayer as String] as? Int) == 0,
-                  (w[kCGWindowOwnerPID as String] as? Int32) != me,
+                  (w[kCGWindowOwnerPID as String] as? Int32) != me || own.contains(w[kCGWindowNumber as String] as? Int ?? -1),
                   let bd = w[kCGWindowBounds as String] as? NSDictionary,
                   let r = CGRect(dictionaryRepresentation: bd) else { continue }
             if screens.contains(where: { abs($0.minX - r.minX) < 2 && abs($0.minY - r.minY) < 2 && abs($0.width - r.width) < 2 && abs($0.height - r.height) < 2 }) {
