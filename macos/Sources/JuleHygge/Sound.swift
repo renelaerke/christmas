@@ -5,71 +5,410 @@ import AVFoundation
 /// Merry Christmas" (English traditional), all public domain, and the snow plow's engine, scraping
 /// and horn. One audio engine is shared and only runs while something is audible, so it costs nothing
 /// the rest of the time.
+///
+/// **Nothing here may wait for the audio system on the main thread.** Starting an engine asks coreaudiod for the
+/// output device, and when coreaudiod hangs that call does not return: on 2026-11-27 coreaudiod restarted and spun at
+/// 100 % CPU, `engine.start()` ran inside the frame timer, and every animation stood still with the menu dead.
+/// So the hub and its voices on the main thread only keep what each sound should do (on or off, volume, pan, speed),
+/// and once per frame hand that over to an `AudioBackend`, which does every AVAudioEngine call on its own serial queue.
+/// The backend retries a failed start (1 s, doubling to 30 s), is replaced when the output device goes away or its
+/// engine stops on its own, and is replaced once more if a call has hung for 8 s. Sound may be late or silent then;
+/// the snow never waits.
 final class AudioHub {
-    private let engine = AVAudioEngine()
     private var voices: [Voice] = []
-    private var running = false
+    private var backend = AudioBackend(startAfter: 0)
+    /// The engine is wanted while something plays and one second after; then it stops, so it costs nothing.
+    private var engineOn = false
     private var quietSince: CFTimeInterval = 0
+    /// True when the backend has been told that the engine is off, so a quiet frame need not tell it again.
+    private var offSent = true
+    /// Backends replaced because a call hung, still waiting for the audio system (at most one is left behind).
+    private var stuck = 0
+    private var stuckSince: CFTimeInterval = 0
+    private var lastReplaced: CFTimeInterval = -10
+
+    init() { wire(backend) }
 
     func voice(_ make: @escaping () -> AVAudioPCMBuffer?, loops: Bool, varispeed: Bool = false) -> Voice {
-        let v = Voice(hub: self, make: make, loops: loops)
-        engine.attach(v.player)
-        if varispeed { let vs = AVAudioUnitVarispeed(); engine.attach(vs); v.varispeed = vs }
+        let v = Voice(hub: self, id: voices.count, make: make, loops: loops, varispeed: varispeed)
         voices.append(v)
         return v
     }
 
-    fileprivate func ensureRunning(for v: Voice) -> Bool {
-        guard let buf = v.buffer else { return false }
-        if !v.connected {
-            if let vs = v.varispeed {
-                engine.connect(v.player, to: vs, format: buf.format)
-                engine.connect(vs, to: engine.mainMixerNode, format: buf.format)
-            } else { engine.connect(v.player, to: engine.mainMixerNode, format: buf.format) }
-            v.connected = true
-        }
-        if !running {
-            do { try engine.start() } catch { ErrorLog.write("sound: \(error)"); return false }
-            running = true
-        }
-        return true
-    }
+    /// A voice has begun to play: the engine is wanted.
+    fileprivate func wake() { engineOn = true; quietSince = 0 }
 
-    /// Called once per frame after the voices were updated: stops the engine when everything is quiet.
+    /// Called once per frame after the voices were updated: ends finished one-shots, stops the engine one second
+    /// after everything went quiet, and hands what should be heard to the backend.
     func idleCheck() {
-        guard running else { return }
-        if voices.contains(where: { $0.playing }) { quietSince = 0; return }
         let now = CACurrentMediaTime()
-        if quietSince == 0 { quietSince = now }
-        if now - quietSince > 1 { stopAll() }
+        for v in voices { v.expire(now) }
+        if voices.contains(where: { $0.playing }) { engineOn = true; quietSince = 0 }
+        else if engineOn {
+            if quietSince == 0 { quietSince = now }
+            if now - quietSince > 1 { engineOn = false; quietSince = 0 }
+        }
+        watchdog(now)
+        submit()
     }
 
     func stopAll() {
         for v in voices { v.halt() }
-        if running { engine.stop(); running = false }
+        engineOn = false
         quietSince = 0
+        submit(force: true)
+    }
+
+    /// Where a looping voice is in its buffer: the backend's last reading, carried forward by the time since.
+    fileprivate func position(of v: Voice, duration: Double) -> Double? {
+        guard duration > 0, let (p, at) = backend.position(of: v.id) else { return nil }
+        let now = CACurrentMediaTime()
+        guard now - at < 0.5 else { return nil }
+        return (p + (now - at) * Double(v.rate)).truncatingRemainder(dividingBy: duration)
+    }
+
+    private func submit(force: Bool = false) {
+        if !engineOn && offSent && !force { return }
+        offSent = !engineOn
+        backend.submit(AudioBackend.Want(engineOn: engineOn, voices: voices.compactMap { $0.want }))
+    }
+
+    /// A call into the audio system that has not come back in 8 s is given up on: a fresh engine takes over, and the
+    /// stuck one is dropped when (if) its call returns. Only one is left behind at a time, so a coreaudiod that hangs
+    /// for good costs one waiting thread, not one per try.
+    private func watchdog(_ now: CFTimeInterval) {
+        guard let busy = backend.busyFor(now), busy > 8 else { return }
+        guard stuck == 0 else { return }
+        stuck += 1
+        stuckSince = now - busy
+        ErrorLog.write("sound: the audio system has not answered for \(Int(busy)) s; the frames go on, and a new audio engine is tried")
+        replace(backend, startAfter: now, stuck: true)
+    }
+
+    private func wire(_ b: AudioBackend) {
+        b.onLost = { [weak self] b, why in self?.lost(b, why) }
+        b.onReturned = { [weak self] b in self?.returned(b) }
+    }
+
+    /// The backend's engine stopped by itself (device change, coreaudiod restarted): start over with a new engine.
+    private func lost(_ b: AudioBackend, _ why: String) {
+        guard b === backend else { return }
+        let now = CACurrentMediaTime()
+        // (never more than one new engine a second, should the device keep coming and going)
+        let after = max(now, lastReplaced + 1)
+        ErrorLog.write("sound: \(why); starting the audio engine again")
+        replace(b, startAfter: after, stuck: false)
+    }
+
+    /// A backend that was given up on because it hung has got its answer at last.
+    private func returned(_ b: AudioBackend) {
+        guard b.wasStuck else { return }
+        stuck = max(0, stuck - 1)
+        ErrorLog.write("sound: the audio system answered again after \(Int(CACurrentMediaTime() - stuckSince)) s")
+    }
+
+    private func replace(_ old: AudioBackend, startAfter: CFTimeInterval, stuck: Bool) {
+        old.wasStuck = stuck
+        old.retire()
+        lastReplaced = CACurrentMediaTime()
+        backend = AudioBackend(startAfter: startAfter)
+        wire(backend)
+        offSent = false
+        submit(force: true)
+    }
+}
+
+/// One AVAudioEngine and its nodes. Every AVAudio call happens on `queue`; the main thread only hands over a `Want`
+/// (the newest replaces one not yet applied) and reads positions back, under a lock that is never held across a call
+/// into the audio system.
+final class AudioBackend {
+    struct VoiceWant {
+        let id: Int
+        let buffer: AVAudioPCMBuffer
+        let loops: Bool
+        let varispeed: Bool
+        let on: Bool
+        let volume: Float
+        let pan: Float
+        let rate: Float
+        /// Counts the one-shot's plays: a new number means play it again from the start.
+        let shot: Int
+    }
+    struct Want {
+        let engineOn: Bool
+        let voices: [VoiceWant]
+    }
+
+    private final class Node {
+        let player = AVAudioPlayerNode()
+        var varispeed: AVAudioUnitVarispeed?
+        var buffer: AVAudioPCMBuffer?
+        var started = false
+        var shot = 0
+
+        var position: Double? {
+            guard started, let buffer, buffer.frameLength > 0, let node = player.lastRenderTime, node.isSampleTimeValid,
+                  let t = player.playerTime(forNodeTime: node) else { return nil }
+            let frames = Double(t.sampleTime) * buffer.format.sampleRate / t.sampleRate
+            guard frames >= 0 else { return nil }
+            return frames.truncatingRemainder(dividingBy: Double(buffer.frameLength)) / buffer.format.sampleRate
+        }
+    }
+
+    /// Both called on the main queue.
+    var onLost: ((AudioBackend, String) -> Void)?
+    var onReturned: ((AudioBackend) -> Void)?
+    /// Set by the hub (main thread) when this backend was replaced because a call hung.
+    var wasStuck = false
+
+    private let engine = AVAudioEngine()
+    private let queue = DispatchQueue(label: "dk.julehygge.audio", qos: .userInitiated)
+    private let lock = NSLock()
+    // under `lock`
+    private var pending: Want?
+    private var queued = false
+    private var busySince: CFTimeInterval = 0
+    private var positions: [Int: (Double, CFTimeInterval)] = [:]
+    private var retired = false
+    // only on `queue`
+    private var nodes: [Int: Node] = [:]
+    private var running = false
+    private var retryAt: CFTimeInterval
+    private var failures = 0
+    /// Once the engine is reported lost, this backend only waits to be retired.
+    private var lostReported = false
+    private var observer: NSObjectProtocol?
+
+    init(startAfter: CFTimeInterval) {
+        retryAt = startAfter
+        // the engine stops by itself when the output device changes or goes away (and when coreaudiod restarts)
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.reportLost("the audio device changed")
+        }
+    }
+
+    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    /// Main thread: what should be heard now. Never waits for the queue.
+    func submit(_ want: Want) {
+        lock.lock()
+        pending = want
+        let start = !queued && !retired
+        queued = true
+        lock.unlock()
+        if start { queue.async { self.applyPending() } }
+    }
+
+    /// Main thread: how long the queue has been inside a call into the audio system (nil when it is not).
+    func busyFor(_ now: CFTimeInterval) -> CFTimeInterval? {
+        lock.lock(); defer { lock.unlock() }
+        return busySince > 0 ? now - busySince : nil
+    }
+
+    /// Main thread: the voice's last measured place in its buffer and when it was measured.
+    func position(of id: Int) -> (Double, CFTimeInterval)? {
+        lock.lock(); defer { lock.unlock() }
+        return positions[id]
+    }
+
+    /// Main thread: this backend is no longer used. Its engine is stopped on its own queue, whenever that is free.
+    func retire() {
+        lock.lock()
+        retired = true
+        pending = nil
+        lock.unlock()
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        queue.async {
+            for n in self.nodes.values where n.started { n.player.stop() }
+            if self.running { self.engine.stop() }
+            self.running = false
+            self.nodes.removeAll()
+        }
+    }
+
+    private func reportLost(_ why: String) {
+        DispatchQueue.main.async { self.onLost?(self, why) }
+    }
+
+    private func log(_ msg: String) {
+        DispatchQueue.main.async { ErrorLog.write(msg) }
+    }
+
+    private func applyPending() {
+        lock.lock()
+        let want = pending
+        pending = nil
+        queued = false
+        let gone = retired
+        if want != nil && !gone { busySince = CACurrentMediaTime() }
+        lock.unlock()
+        guard let want, !gone else { return }
+        apply(want)
+        lock.lock()
+        busySince = 0
+        let nowRetired = retired
+        lock.unlock()
+        if nowRetired { DispatchQueue.main.async { self.onReturned?(self) } }
+    }
+
+    private func apply(_ want: Want) {
+        let now = CACurrentMediaTime()
+        guard !lostReported else { return }
+        // coreaudiod can stop the engine without a notification reaching us
+        if running && !engine.isRunning {
+            running = false
+            lostReported = true
+            for n in nodes.values { n.started = false }
+            reportLost("the audio engine stopped by itself")
+            return
+        }
+        guard want.engineOn else {
+            if running {
+                for n in nodes.values where n.started { n.player.stop(); n.started = false }
+                engine.stop()
+                running = false
+            }
+            setPositions([:])
+            return
+        }
+        for w in want.voices where w.on { _ = node(for: w) }
+        if !running {
+            guard want.voices.contains(where: { $0.on }), now >= retryAt else { return }
+            do {
+                try AudioFault.beforeStart()
+                try engine.start()
+                running = true
+                if failures > 0 { log("sound: the audio engine started after \(failures) failed attempts") }
+                failures = 0
+                AudioFault.afterStart(engine, on: queue)
+            } catch {
+                failures += 1
+                let wait = min(30, pow(2, Double(failures - 1)))
+                retryAt = CACurrentMediaTime() + wait
+                // the first failure and then every tenth, so a long outage does not fill the log
+                if failures == 1 || failures % 10 == 0 {
+                    log("sound: the audio engine did not start (attempt \(failures): \(error.localizedDescription)); trying again in \(Int(wait)) s")
+                }
+                return
+            }
+        }
+        lock.lock(); let gone = retired; lock.unlock()
+        guard !gone, engine.isRunning else { return }
+        var measured: [Int: (Double, CFTimeInterval)] = [:]
+        for w in want.voices {
+            guard let n = nodes[w.id] else { continue }
+            if w.on {
+                n.player.volume = w.volume
+                n.player.pan = max(-1, min(1, w.pan))
+                n.varispeed?.rate = w.rate
+                if w.loops {
+                    if !n.started {
+                        n.player.scheduleBuffer(w.buffer, at: nil, options: .loops)
+                        n.player.play()
+                        n.started = true
+                    }
+                    if let p = n.position { measured[w.id] = (p, CACurrentMediaTime()) }
+                } else if w.shot != n.shot {
+                    n.shot = w.shot
+                    n.player.stop()
+                    n.player.scheduleBuffer(w.buffer, at: nil, options: [])
+                    n.player.play()
+                    n.started = true
+                }
+            } else if n.started {
+                n.player.stop()
+                n.started = false
+            }
+        }
+        setPositions(measured)
+    }
+
+    private func setPositions(_ p: [Int: (Double, CFTimeInterval)]) {
+        lock.lock(); positions = p; lock.unlock()
+    }
+
+    /// The voice's nodes, attached and connected the first time it plays (on this engine).
+    private func node(for w: VoiceWant) -> Node {
+        let n: Node
+        if let have = nodes[w.id] { n = have } else {
+            n = Node()
+            engine.attach(n.player)
+            if w.varispeed { let vs = AVAudioUnitVarispeed(); engine.attach(vs); n.varispeed = vs }
+            nodes[w.id] = n
+        }
+        if n.buffer !== w.buffer {
+            if let vs = n.varispeed {
+                engine.connect(n.player, to: vs, format: w.buffer.format)
+                engine.connect(vs, to: engine.mainMixerNode, format: w.buffer.format)
+            } else { engine.connect(n.player, to: engine.mainMixerNode, format: w.buffer.format) }
+            n.buffer = w.buffer
+        }
+        return n
+    }
+}
+
+/// Test aid, `JULE_AUDIO_FAULT=hang=S,fail=N,lose=S`: the first engine start waits S seconds as if coreaudiod hung
+/// (`hang`), the first N starts fail (`fail`), and S seconds after the first start the engine is told its device
+/// changed (`lose`). With `JULE_TICKS=1` it shows that the frames go on meanwhile.
+private enum AudioFault {
+    private static let spec: [String: Double] = {
+        var d: [String: Double] = [:]
+        for part in (ProcessInfo.processInfo.environment["JULE_AUDIO_FAULT"] ?? "").split(separator: ",") {
+            let kv = part.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, let v = Double(kv[1]) { d[String(kv[0])] = v }
+        }
+        return d
+    }()
+    private static let lock = NSLock()
+    private static var hangs = spec["hang"] == nil ? 0 : 1
+    private static var fails = Int(spec["fail"] ?? 0)
+    private static var loses = spec["lose"] == nil ? 0 : 1
+
+    struct Failure: LocalizedError { var errorDescription: String? { "JULE_AUDIO_FAULT fail" } }
+
+    static func beforeStart() throws {
+        guard !spec.isEmpty else { return }
+        lock.lock()
+        let hang = hangs > 0, fail = fails > 0
+        if hang { hangs -= 1 } else if fail { fails -= 1 }
+        lock.unlock()
+        if hang { Thread.sleep(forTimeInterval: spec["hang"]!) }
+        else if fail { throw Failure() }
+    }
+
+    static func afterStart(_ engine: AVAudioEngine, on queue: DispatchQueue) {
+        guard let s = spec["lose"] else { return }
+        lock.lock(); let go = loses > 0; loses = 0; lock.unlock()
+        guard go else { return }
+        queue.asyncAfter(deadline: .now() + s) {
+            NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+        }
     }
 }
 
 /// One sound: a looping buffer whose volume and pan follow something on screen, or a one-shot.
+/// It lives on the main thread and only records what it should do; the hub's backend makes it heard.
 final class Voice {
-    fileprivate let player = AVAudioPlayerNode()
+    fileprivate let id: Int
     private unowned let hub: AudioHub
     private let make: () -> AVAudioPCMBuffer?
     private let loops: Bool
-    fileprivate var buffer: AVAudioPCMBuffer?
-    fileprivate var connected = false
-    fileprivate var varispeed: AVAudioUnitVarispeed?
+    private let varispeed: Bool
+    private var buffer: AVAudioPCMBuffer?
+    private var speed: Float = 1
     /// Playback speed (tempo and pitch together, like a tape), only for voices made with `varispeed: true`.
     var rate: Float {
-        get { varispeed?.rate ?? 1 }
-        set { varispeed?.rate = max(0.5, min(2, newValue)) }
+        get { varispeed ? speed : 1 }
+        set { speed = max(0.5, min(2, newValue)) }
     }
     private(set) var playing = false
     private var gain: Float = 0
+    private var pan: Float = 0
+    private var shot = 0
+    private var shotEnds: CFTimeInterval = 0
 
-    fileprivate init(hub: AudioHub, make: @escaping () -> AVAudioPCMBuffer?, loops: Bool) {
-        self.hub = hub; self.make = make; self.loops = loops
+    fileprivate init(hub: AudioHub, id: Int, make: @escaping () -> AVAudioPCMBuffer?, loops: Bool, varispeed: Bool) {
+        self.hub = hub; self.id = id; self.make = make; self.loops = loops; self.varispeed = varispeed
     }
 
     /// Makes the sound ahead of time on a background queue, so the first time it plays does not hold the frames
@@ -85,55 +424,60 @@ final class Voice {
 
     private func prepare() -> Bool {
         if buffer == nil { buffer = make() }
-        return hub.ensureRunning(for: self)
+        return buffer != nil
+    }
+
+    /// What the backend should do with this voice (nil while it has no sound made yet).
+    fileprivate var want: AudioBackend.VoiceWant? {
+        guard let buffer else { return nil }
+        return AudioBackend.VoiceWant(id: id, buffer: buffer, loops: loops, varispeed: varispeed, on: playing,
+                                      volume: gain, pan: pan, rate: rate, shot: shot)
     }
 
     /// Looping voice: fades smoothly (about half a second) toward `level` (0…1) and pans to `pan` (−1…1).
     func update(level: Float, pan: Float, dt: Float) {
         if level > 0 && !playing {
-            guard prepare(), let buffer else { ErrorLog.debug("sound: a voice could not start"); return }
+            guard prepare() else { ErrorLog.debug("sound: a voice could not start"); return }
             gain = 0
-            player.volume = 0
-            player.scheduleBuffer(buffer, at: nil, options: loops ? .loops : [])
-            player.play()
             playing = true
+            hub.wake()
         }
         guard playing else { return }
         gain += (level - gain) * min(1, dt * 4)
-        player.volume = gain
-        player.pan = max(-1, min(1, pan))
+        self.pan = max(-1, min(1, pan))
         if level == 0 && gain < 0.003 { halt() }
     }
 
     /// How far into its buffer a looping voice is right now, in seconds (nil while it is silent). What comes out
     /// of the speakers is a few hundredths of a second behind this.
     var position: Double? {
-        guard playing, let buffer, buffer.frameLength > 0, let node = player.lastRenderTime, node.isSampleTimeValid,
-              let t = player.playerTime(forNodeTime: node) else { return nil }
-        let frames = Double(t.sampleTime) * buffer.format.sampleRate / t.sampleRate
-        guard frames >= 0 else { return nil }
-        return frames.truncatingRemainder(dividingBy: Double(buffer.frameLength)) / buffer.format.sampleRate
+        guard playing, let buffer, buffer.frameLength > 0 else { return nil }
+        return hub.position(of: self, duration: Double(buffer.frameLength) / buffer.format.sampleRate)
     }
 
     /// Plays the whole buffer once.
     func playOnce(level: Float, pan: Float) {
         guard prepare(), let buffer else { return }
-        player.stop()
-        player.volume = level
-        player.pan = max(-1, min(1, pan))
+        gain = level
+        self.pan = max(-1, min(1, pan))
+        shot += 1
         playing = true
-        player.scheduleBuffer(buffer, at: nil, options: []) { [weak self] in
-            DispatchQueue.main.async { self?.playing = false }
-        }
-        player.play()
+        // (it counts as playing for as long as it lasts, whether or not the audio system could play it)
+        shotEnds = CACurrentMediaTime() + Double(buffer.frameLength) / buffer.format.sampleRate / Double(rate) + 0.1
+        hub.wake()
+    }
+
+    /// Ends a one-shot whose time is up.
+    fileprivate func expire(_ now: CFTimeInterval) {
+        if !loops && playing && now >= shotEnds { halt() }
     }
 
     fileprivate func halt() {
-        if playing { player.stop() }
         playing = false
         gain = 0
     }
 }
+
 
 enum Synth {
     static let sampleRate = 44_100.0

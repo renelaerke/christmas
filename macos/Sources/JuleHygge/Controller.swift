@@ -1569,7 +1569,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
 
     /// Stops everything and saves the settings.
     private func shutDown() {
-        camera.stop()
+        camera.stop(wait: true)
         audio.stopAll()
         stopTicker()
         calendarWindow?.close()

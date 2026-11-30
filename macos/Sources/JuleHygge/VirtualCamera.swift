@@ -27,6 +27,18 @@ final class VirtualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     private let sink = CMIOSink()
     private var session: AVCaptureSession?
     private let videoQueue = DispatchQueue(label: "dk.julehygge.camera")
+    /// Every call that asks the system about devices (CoreMediaIO, AVCaptureDevice, AVCaptureSession start and stop)
+    /// runs here, never on the main thread: listing capture devices also lists Core Audio's, and when coreaudiod hangs
+    /// that call does not return (2026-11-27: the once-a-second check in `tick` froze every animation). Serial, so the
+    /// sink's start and stop keep their order.
+    private let deviceQueue = DispatchQueue(label: "dk.julehygge.camera-devices", qos: .userInitiated)
+    // main thread
+    private var polling = false
+    private var pollSince: CFTimeInterval = 0
+    private var pollHangLogged = false
+    private var starting = false
+    /// Counts starts and stops, so an answer or a session made for an earlier start is not used after a stop.
+    private var generation = 0
     private var ciContext: CIContext { GPU.ciContext }
     private var pixelPool: CVPixelBufferPool?
     private var formatDescription: CMFormatDescription?
@@ -62,12 +74,18 @@ final class VirtualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     /// while active renders the virtual screen as the background.
     func tick(_ dt: F, scene: ScreenOverlay?) {
         pollTimer -= dt
-        if pollTimer <= 0 {
+        if pollTimer <= 0 && !polling {
             pollTimer = 1
-            let connected = sink.connect()
-            let inUse = connected && sink.sourceRunning()
-            if inUse != active { camLog.info("poll: connected=\(connected) inUse=\(inUse) active=\(self.active)") }
-            if inUse && !active { start() } else if !inUse && active { stop() }
+            polling = true
+            pollSince = CACurrentMediaTime()
+            deviceQueue.async { [weak self, sink] in
+                let connected = sink.connect()
+                let inUse = connected && sink.sourceRunning()
+                DispatchQueue.main.async { self?.polled(connected: connected, inUse: inUse) }
+            }
+        } else if polling && !pollHangLogged && CACurrentMediaTime() - pollSince > 10 {
+            pollHangLogged = true
+            ErrorLog.write("virtual camera: the camera devices have not answered for 10 s (the frames go on)")
         }
         guard active, let scene else { return }
         let t0 = CACurrentMediaTime()
@@ -81,23 +99,59 @@ final class VirtualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     var wantsScene: Bool { active }
 
-    private func start() {
-        guard sink.startSink() else { camLog.error("startSink failed"); return }
-        camLog.info("virtual camera started")
-        // (New Year's paper hat gets a new colour each time the camera is taken into use)
-        CameraLook.partyHat = Int.random(in: 0..<Theme.confettiColours.count)
-        active = true
-        c.virtualSceneChanged()
-        startCapture()
-        ErrorLog.debug("virtual camera: started")
+    /// Main thread: the answer of a check made on deviceQueue.
+    private func polled(connected: Bool, inUse: Bool) {
+        polling = false
+        if pollHangLogged {
+            pollHangLogged = false
+            ErrorLog.write("virtual camera: the camera devices answered again after \(Int(CACurrentMediaTime() - pollSince)) s")
+        }
+        if inUse != active { camLog.info("poll: connected=\(connected) inUse=\(inUse) active=\(self.active)") }
+        if inUse && !active && !starting { start() } else if !inUse && active { stop() }
     }
 
-    func stop() {
+    /// The sink is started on deviceQueue; the camera counts as active once it has.
+    private func start() {
+        starting = true
+        generation += 1
+        let gen = generation
+        deviceQueue.async { [weak self, sink] in
+            let ok = sink.startSink()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.starting, self.generation == gen else {
+                    // stopped while the sink was starting
+                    if ok { self.deviceQueue.async { sink.stopSink() } }
+                    return
+                }
+                self.starting = false
+                guard ok else { camLog.error("startSink failed"); return }
+                camLog.info("virtual camera started")
+                // (New Year's paper hat gets a new colour each time the camera is taken into use)
+                CameraLook.partyHat = Int.random(in: 0..<Theme.confettiColours.count)
+                self.active = true
+                self.c.virtualSceneChanged()
+                self.deviceQueue.async { self.startCapture(gen) }
+                ErrorLog.debug("virtual camera: started")
+            }
+        }
+    }
+
+    /// `wait`: at shutdown, give the sink up to a second to stop (it must never hang the app's exit for longer).
+    func stop(wait: Bool = false) {
+        starting = false
+        generation += 1
         guard active else { return }
         active = false
-        session?.stopRunning()
+        let s = session
         session = nil
-        sink.stopSink()
+        let done = DispatchSemaphore(value: 0)
+        deviceQueue.async { [sink] in
+            s?.stopRunning()
+            sink.stopSink()
+            done.signal()
+        }
+        if wait { _ = done.wait(timeout: .now() + 1) }
         lock.lock(); background = nil; foreground = nil; lock.unlock()
         c.virtualSceneChanged()
         ErrorLog.debug("virtual camera: stopped")
@@ -105,26 +159,26 @@ final class VirtualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
     // ------------------------------------------------------------------ real camera
 
-    private func startCapture() {
+    /// On deviceQueue.
+    private func startCapture(_ gen: Int) {
         // the real camera, never our own virtual one (that would feed itself)
         let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external, .continuityCamera],
                                                        mediaType: .video, position: .unspecified).devices
             .filter { $0.uniqueID != Self.deviceUID && !$0.localizedName.contains("JuleHygge") }
         guard let device = devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) ?? devices.first else {
-            ErrorLog.write("virtual camera: no real camera found"); return
+            DispatchQueue.main.async { ErrorLog.write("virtual camera: no real camera found") }; return
         }
         camLog.info("real camera: \(device.localizedName, privacy: .public)")
-        AVCaptureDevice.requestAccess(for: .video) { ok in
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
             camLog.info("camera access: \(ok)")
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.active else { return }
-                guard ok else { ErrorLog.write("virtual camera: camera access denied"); return }
-                self.configureSession(device)
-            }
+            guard ok else { DispatchQueue.main.async { ErrorLog.write("virtual camera: camera access denied") }; return }
+            self?.deviceQueue.async { self?.configureSession(device, gen) }
         }
     }
 
-    private func configureSession(_ device: AVCaptureDevice) {
+    /// On deviceQueue: builds the capture session, hands it to the main thread (unless the camera was stopped
+    /// meanwhile) and starts it here.
+    private func configureSession(_ device: AVCaptureDevice, _ gen: Int) {
         let s = AVCaptureSession()
         if s.canSetSessionPreset(.hd1280x720) { s.sessionPreset = .hd1280x720 }
         let input: AVCaptureDeviceInput
@@ -137,13 +191,18 @@ final class VirtualCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         out.setSampleBufferDelegate(self, queue: videoQueue)
         guard s.canAddOutput(out) else { camLog.error("cannot add video output"); return }
         s.addOutput(out)
-        session = s
         NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: s, queue: nil) { n in
             camLog.error("capture runtime error: \(String(describing: n.userInfo?[AVCaptureSessionErrorKey]), privacy: .public)")
         }
-        videoQueue.async {
-            s.startRunning()
-            camLog.info("capture session running=\(s.isRunning)")
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.active, self.generation == gen else { return }
+            self.session = s
+            // (on deviceQueue, after the stop of any earlier session, which was queued before this)
+            self.deviceQueue.async {
+                guard self.generation == gen else { return }
+                s.startRunning()
+                camLog.info("capture session running=\(s.isRunning)")
+            }
         }
     }
 

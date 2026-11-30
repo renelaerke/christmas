@@ -183,6 +183,7 @@ Et virtuelt kamera, der viser dig foran en levende julescene: nattehimmel, sneve
 | `JULE_HALLOWEEN_PLOV=heks\|spoegelser` | Halloween: låser, om heksen fejer eller spøgelserne puster (ellers trækkes der lod) |
 | `HUE_INGEN_MODEL=1` | kameraet finder tøjet ved farve i stedet for med modellen (til sammenligning) |
 | `JULE_TICKS=1` | skriver faktiske billeder/s til stderr |
+| `JULE_AUDIO_FAULT=hang=S,fail=N,lose=S` | lader lydsystemet fejle: den første start af lydmotoren hænger S sekunder (som når coreaudiod hænger), de første N starter mislykkes, eller motoren hører S sekunder efter start, at dens lydenhed er skiftet. `tools/lyd-haenger-test.sh [SEK] [FEJL]` kører det med lyd, julemand og sneplov og viser billeder/s og lydloggen |
 | `--skærmskift-test` | genopbygger overlay-vinduerne hvert 0,3 s (stresstest af skærmskift) |
 | `--lyd-test=MAPPE` | gemmer de syntetiserede lyde som WAV-filer (så man kan lytte til dem) og afslutter |
 | `--sprog-test` | udskriver menuens sprog, det automatiske valg og hvad hvert sprog mangler, og afslutter |
