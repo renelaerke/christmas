@@ -16,13 +16,19 @@ namespace JuleHygge
     // side into a picture without a screen.
     partial class Layer
     {
-        public const int LightsColoured = 0, LightsWarm = 1, LightsSmall = 2, LightsIcicles = 3, LightsGarland = 4, LightStyleCount = 5;
+        public const int LightsColoured = 0, LightsWarm = 1, LightsSmall = 2, LightsIcicles = 3, LightsGarland = 4, LightsAmerican = 5, LightStyleCount = 6;
         internal static readonly string[] LightStyleNames = {
-            "Farvede pærer", "Varm hvid lyskæde", "Små varme lys", "Istapper", "Grangirlande med lys og julehjerter" };
+            "Farvede pærer", "Varm hvid lyskæde", "Små varme lys", "Istapper", "Grangirlande med lys og julehjerter", "Amerikansk lyskæde" };
 
         // A light: where it sits, what kind it is, and its number (which gives it its own pace).
-        struct LightPoint { public float X, Y; public int Kind, Idx; }
-        const int KindBulb = 0, KindSmall = 1, KindTiny = 2;
+        struct LightPoint { public float X, Y; public int Kind, Colour, Idx; }
+        const int KindBulb = 0, KindSmall = 1, KindTiny = 2, KindC9 = 3;
+
+        // The American string: large bulbs (the kind called C9) close together in a straight row along the eaves, in
+        // strong colours, and the light runs along the row.
+        static readonly Color[] AmericanColors = {
+            Color.FromArgb(240, 40, 40), Color.FromArgb(40, 196, 76), Color.FromArgb(52, 112, 255), Color.FromArgb(255, 146, 30), Color.FromArgb(255, 238, 190) };
+        const float AmericanStep = 44;
 
         // The icicles: a strand every IcicleStep units, as long as the next number of the row.
         const float IcicleStart = 9, IcicleStep = 25;
@@ -74,6 +80,11 @@ namespace JuleHygge
                         list.Add(new LightPoint { X = x0 + u * span, Y = Swag(u, 5 * s, sag) + (3 + idx * 7 % 5) * s, Kind = KindSmall, Idx = idx });
                     }
             }
+            else if (style == LightsAmerican)
+            {
+                for (float x = 20 * s; x < w; x += AmericanStep * s, idx++)
+                    list.Add(new LightPoint { X = x, Y = 3 * s, Kind = KindC9, Colour = idx % AmericanColors.Length, Idx = idx });
+            }
             return list;
         }
 
@@ -81,6 +92,8 @@ namespace JuleHygge
         // each breathing slowly at its own pace, and among the small ones one twinkles now and then.
         static float LightLevel(int style, int idx, double time)
         {
+            // the American string: the light runs along the row, a wave every seven bulbs or so
+            if (style == LightsAmerican) return 0.3f + 0.7f * (0.5f + 0.5f * (float)Math.Sin(time * 2.4 - idx * 0.9));
             double a = Math.Sin(time * (0.5 + (idx * 37 % 10) * 0.05) + idx * 1.7);
             if (style == LightsWarm) return 0.84f + 0.16f * (float)a;
             double tw = Math.Sin(time * (1.1 + (idx * 53 % 17) * 0.09) + idx * 2.3);
@@ -115,6 +128,10 @@ namespace JuleHygge
                 }
             }
             else if (style == LightsGarland) DrawSpruce(g, w, s);
+            else if (style == LightsAmerican)
+            {
+                using (var cord = new Pen(Color.FromArgb(235, 22, 58, 34), 2.4f * s)) g.DrawLine(cord, 0, 3 * s, w, 3 * s);
+            }
         }
 
         // A garland of spruce in swags: short needles in a few greens all along it, and a woven heart (julehjerte)
@@ -195,7 +212,7 @@ namespace JuleHygge
         }
 
         // One light, lit `br` (0.1 to 1). A bulb hangs from (x, y) on the wire; a small light sits at (x, y).
-        static void DrawLightPoint(Graphics g, float x, float y, int kind, float br, float s)
+        static void DrawLightPoint(Graphics g, float x, float y, int kind, int colour, float br, float s)
         {
             if (kind == KindBulb)
             {
@@ -205,6 +222,18 @@ namespace JuleHygge
                 float k = 0.55f + 0.45f * br;
                 using (var bulb = new SolidBrush(Color.FromArgb(255, (int)(255 * k), (int)(226 * k), (int)(170 * k)))) g.FillEllipse(bulb, x - w / 2, y + 3 * s, w, h);
                 using (var shine = new SolidBrush(Color.FromArgb((int)(175 * br), 255, 255, 248))) g.FillEllipse(shine, x - w / 4, y + 5 * s, w / 3, h / 3);
+                return;
+            }
+            if (kind == KindC9)
+            {
+                // a large bulb in its socket on the cord, pointing down
+                Color col = AmericanColors[colour];
+                float w = 9.5f * s, h = 15 * s;
+                SoftGlow(g, x, y + 12 * s, 16 * s, Color.FromArgb((int)(165 * br), col));
+                using (var socket = new SolidBrush(Color.FromArgb(255, 24, 66, 40))) g.FillRectangle(socket, x - 3 * s, y - 1 * s, 6 * s, 6 * s);
+                float k = 0.42f + 0.58f * br;
+                using (var bulb = new SolidBrush(Color.FromArgb(255, (int)(col.R * k), (int)(col.G * k), (int)(col.B * k)))) g.FillEllipse(bulb, x - w / 2, y + 4 * s, w, h);
+                using (var shine = new SolidBrush(Color.FromArgb((int)(185 * br), 255, 255, 255))) g.FillEllipse(shine, x - w / 3.4f, y + 6.5f * s, w / 3, h / 3.4f);
                 return;
             }
             float f = kind == KindTiny ? 0.82f : 1f;
@@ -218,9 +247,9 @@ namespace JuleHygge
         // The form the string has now: the others only replace the Christmas theme's own coloured bulbs.
         int LightStyleNow { get { return PlainBulbs && !c.Karneval ? cfg.LightStyle : LightsColoured; } }
 
-        const int StyleLevels = 24;
+        const int StyleLevels = 24, StyleColours = 8;
         List<LightPoint> stylePoints;
-        Picture[] stylePics;      // by kind and brightness
+        Picture[] stylePics;      // by kind, colour and brightness
         int stylePicsFor = -1;
 
         void RenderStyled()
@@ -234,23 +263,26 @@ namespace JuleHygge
                 using (var lg = lightsBase.Begin()) DrawLightsBase(lg, style, W, S);
                 stylePoints = LightPointsFor(style, W, S);
             }
-            if (stylePics == null || stylePicsFor != style) { DisposeLightStyles(); stylePics = new Picture[3 * StyleLevels]; stylePicsFor = style; }
+            if (stylePics == null || stylePicsFor != style) { DisposeLightStyles(); stylePics = new Picture[4 * StyleColours * StyleLevels]; stylePicsFor = style; }
             memcpy(lightsPic.Pixels, lightsBase.Pixels, new UIntPtr((ulong)lightsPic.W * (ulong)lightsPic.H * 4));
-            int bulbAx = (int)Math.Ceiling(14 * S) + 2, bulbAy = (int)Math.Ceiling(4 * S), half = (int)Math.Ceiling(8.5f * S) + 2;
             foreach (var p in stylePoints)
             {
                 float br = LightLevel(style, p.Idx, c.Time);
                 int level = Math.Max(0, Math.Min(StyleLevels - 1, (int)Math.Round((br - 0.1f) / 0.9f * (StyleLevels - 1))));
-                var pic = stylePics[p.Kind * StyleLevels + level];
-                bool bulb = p.Kind == KindBulb;
+                // where the light sits in its own picture (a bulb hangs from that point, a small light is round it),
+                // and how large the picture must be to hold its glow
+                int ax, ay, ph;
+                if (p.Kind == KindBulb) { ax = (int)Math.Ceiling(14 * S) + 2; ay = (int)Math.Ceiling(4 * S); ph = ay + (int)Math.Ceiling(24 * S) + 3; }
+                else if (p.Kind == KindC9) { ax = (int)Math.Ceiling(16 * S) + 2; ay = (int)Math.Ceiling(4 * S) + 1; ph = ay + (int)Math.Ceiling(28 * S) + 3; }
+                else { ax = ay = (int)Math.Ceiling(8.5f * S) + 2; ph = 2 * ay; }
+                int slot = (p.Kind * StyleColours + p.Colour) * StyleLevels + level;
+                var pic = stylePics[slot];
                 if (pic == null)
                 {
-                    pic = stylePics[p.Kind * StyleLevels + level] = bulb ? new Picture(2 * bulbAx, bulbAy + (int)Math.Ceiling(24 * S) + 3) : new Picture(2 * half, 2 * half);
-                    using (var bg = pic.Begin())
-                        DrawLightPoint(bg, bulb ? bulbAx : half, bulb ? bulbAy : half, p.Kind, 0.1f + 0.9f * level / (StyleLevels - 1), S);
+                    pic = stylePics[slot] = new Picture(2 * ax, ph);
+                    using (var bg = pic.Begin()) DrawLightPoint(bg, ax, ay, p.Kind, p.Colour, 0.1f + 0.9f * level / (StyleLevels - 1), S);
                 }
-                if (bulb) LayOnto(lightsPic, pic, (int)Math.Round(p.X) - bulbAx, (int)Math.Round(p.Y) - bulbAy);
-                else LayOnto(lightsPic, pic, (int)Math.Round(p.X) - half, (int)Math.Round(p.Y) - half);
+                LayOnto(lightsPic, pic, (int)Math.Round(p.X) - ax, (int)Math.Round(p.Y) - ay);
             }
         }
 
@@ -284,7 +316,7 @@ namespace JuleHygge
                 return;
             }
             DrawLightsBase(g, style, w, s);
-            foreach (var p in LightPointsFor(style, w, s)) DrawLightPoint(g, p.X, p.Y, p.Kind, LightLevel(style, p.Idx, time), s);
+            foreach (var p in LightPointsFor(style, w, s)) DrawLightPoint(g, p.X, p.Y, p.Kind, p.Colour, LightLevel(style, p.Idx, time), s);
         }
 
         // --lys-test=DIR[,PICTURE]: every form of the string under each other in one picture, on a night sky
