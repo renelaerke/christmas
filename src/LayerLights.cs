@@ -16,13 +16,94 @@ namespace JuleHygge
     // side into a picture without a screen.
     partial class Layer
     {
-        public const int LightsColoured = 0, LightsWarm = 1, LightsSmall = 2, LightsIcicles = 3, LightsGarland = 4, LightsAmerican = 5, LightStyleCount = 6;
+        public const int LightsColoured = 0, LightsWarm = 1, LightsSmall = 2, LightsIcicles = 3, LightsGarland = 4, LightsAmerican = 5, LightsEaves = 6, LightStyleCount = 7;
         internal static readonly string[] LightStyleNames = {
-            "Farvede pærer", "Varm hvid lyskæde", "Små varme lys", "Istapper", "Grangirlande med lys og julehjerter", "Amerikansk lyskæde" };
+            "Farvede pærer", "Varm hvid lyskæde", "Små varme lys", "Istapper", "Grangirlande med lys og julehjerter", "Amerikansk lyskæde", "Varme lys langs tagrenden" };
 
         // A light: where it sits, what kind it is, and its number (which gives it its own pace).
         struct LightPoint { public float X, Y; public int Kind, Colour, Idx; }
-        const int KindBulb = 0, KindSmall = 1, KindTiny = 2, KindC9 = 3;
+        const int KindBulb = 0, KindSmall = 1, KindTiny = 2, KindC9 = 3, KindCluster = 4;
+
+        // Cluster lights (klyngelys), as Danish houses have them round their windows: a thick band of many tiny warm
+        // lights close together, burning steadily (LayerWindowLights.cs lays them round the windows on the desktop).
+        // ClusterTwinkle: one light in so many sparkles in the string along the top (EavesPoints).
+        const float ClusterStep = 1.6f;
+        const int ClusterTwinkle = 11;
+
+        internal static float Hash01(long a, int b)
+        {
+            unchecked
+            {
+                uint h = (uint)a * 2654435761u ^ (uint)(a >> 32) * 40503u ^ (uint)b * 2246822519u;
+                h ^= h >> 15; h *= 2246822507u; h ^= h >> 13; h *= 3266489909u; h ^= h >> 16;
+                return (h & 0xFFFFFF) / (float)0x1000000;
+            }
+        }
+
+        // The string along the top in this form (LightsEaves) is not a band: it is the warm white string along the
+        // eaves of a Danish house, hung by hand. It hangs in uneven swags between hooks at uneven distances, its
+        // lights are not evenly spaced, and from about half of them a crooked strand hangs down with one to five
+        // lights (like icicles, of every length). Everything comes from a hash of the light's number, so it looks
+        // the same every time it is drawn. `twinklers` picks the lights that sparkle (laid in at the twinkle rate)
+        // or the steady ones (drawn once into the string's base); `wires` gets the wire and each strand as lines.
+        const float EavesTop = 4f, EavesDeepest = 58f;
+
+        static List<LightPoint> EavesPoints(int w, float s, bool twinklers, List<PointF[]> wires)
+        {
+            // the hooks: 55 to 145 units apart, each a little higher or lower, and a swag of its own depth after it
+            var hooks = new List<float[]>();   // x, y, sag of the swag to the next hook
+            int k = 0;
+            for (float x = -30 * s; ; k++)
+            {
+                hooks.Add(new[] { x, (EavesTop + Hash01(k, 11) * 3.5f) * s, (1.5f + Hash01(k, 12) * Hash01(k, 13) * 12) * s });
+                if (x > w + 30 * s) break;
+                x += (55 + Hash01(k, 14) * 90) * s;
+            }
+            Func<float, float> wireY = x =>
+            {
+                int i = 0;
+                while (i < hooks.Count - 2 && hooks[i + 1][0] < x) i++;
+                float[] a = hooks[i], b = hooks[i + 1];
+                float u = Math.Max(0, Math.Min(1, (x - a[0]) / (b[0] - a[0])));
+                return a[1] + (b[1] - a[1]) * u + a[2] * 4 * u * (1 - u);
+            };
+            if (wires != null)
+            {
+                var line = new List<PointF>();
+                for (float x = -30 * s; x <= w + 30 * s; x += 6 * s) line.Add(new PointF(x, wireY(x)));
+                wires.Add(line.ToArray());
+            }
+
+            var list = new List<LightPoint>();
+            int idx = 0;
+            k = 0;
+            for (float x = 4 * s; x < w + 20 * s; x += (7 + 13 * Hash01(k, 1)) * s, k++)
+            {
+                float lx = x, ly = wireY(x) + (Hash01(k, 2) - 0.5f) * 1.6f * s;
+                if ((idx % ClusterTwinkle == 0) == twinklers)
+                    list.Add(new LightPoint { X = lx, Y = ly, Kind = KindSmall, Colour = 1 + (int)(Hash01(k, 3) * 2), Idx = idx });
+                idx++;
+                // a strand hangs from about half of them; most are short, a few are long
+                float h = Hash01(k, 4);
+                if (h < 0.48f) continue;
+                float hh = (h - 0.48f) / 0.52f;
+                int n = 1 + (int)(hh * hh * 4.99f);
+                var strand = new List<PointF> { new PointF(lx, ly) };
+                float sx = lx, sy = ly, lean = (Hash01(k, 5) - 0.5f) * 2.4f * s;
+                for (int j = 1; j <= n; j++, idx++)
+                {
+                    // each step down is a little different, and the strand wanders a little sideways
+                    sy += (6 + 4.5f * Hash01(idx, 7)) * s;
+                    if (sy > EavesDeepest * s) break;
+                    sx += lean + (Hash01(idx, 8) - 0.5f) * 2.4f * s;
+                    strand.Add(new PointF(sx, sy));
+                    if ((idx % ClusterTwinkle == 0) == twinklers)
+                        list.Add(new LightPoint { X = sx, Y = sy, Kind = KindSmall, Colour = (int)(Hash01(idx, 6) * 3), Idx = idx });
+                }
+                if (wires != null && strand.Count > 1) wires.Add(strand.ToArray());
+            }
+            return list;
+        }
 
         // The American string: large bulbs (the kind called C9) close together in a straight row along the eaves, in
         // strong colours, and the light runs along the row.
@@ -85,6 +166,7 @@ namespace JuleHygge
                 for (float x = 20 * s; x < w; x += AmericanStep * s, idx++)
                     list.Add(new LightPoint { X = x, Y = 3 * s, Kind = KindC9, Colour = idx % AmericanColors.Length, Idx = idx });
             }
+            else if (style == LightsEaves) return EavesPoints(w, s, true, null);
             return list;
         }
 
@@ -94,6 +176,12 @@ namespace JuleHygge
         {
             // the American string: the light runs along the row, a wave every seven bulbs or so
             if (style == LightsAmerican) return 0.3f + 0.7f * (0.5f + 0.5f * (float)Math.Sin(time * 2.4 - idx * 0.9));
+            // a light along the eaves that sparkles: dimmer most of the time, and a short bright flash now and then
+            if (style == LightsEaves)
+            {
+                double p = Math.Max(0, Math.Sin(time * (0.9 + (idx * 29 % 13) * 0.11) + idx * 2.9));
+                return 0.45f + 0.55f * (float)(p * p * p * p * p * p);
+            }
             double a = Math.Sin(time * (0.5 + (idx * 37 % 10) * 0.05) + idx * 1.7);
             if (style == LightsWarm) return 0.84f + 0.16f * (float)a;
             double tw = Math.Sin(time * (1.1 + (idx * 53 % 17) * 0.09) + idx * 2.3);
@@ -132,7 +220,19 @@ namespace JuleHygge
             {
                 using (var cord = new Pen(Color.FromArgb(235, 22, 58, 34), 2.4f * s)) g.DrawLine(cord, 0, 3 * s, w, 3 * s);
             }
+            else if (style == LightsEaves)
+            {
+                // a pale wire along the eaves and down each strand (white, as on a white house), then the steady lights
+                var wires = new List<PointF[]>();
+                var steady = EavesPoints(w, s, false, wires);
+                using (var wire = new Pen(Color.FromArgb(105, 226, 220, 206), 1.1f * s))
+                    foreach (var line in wires) g.DrawLines(wire, line);
+                foreach (var p in steady) DrawLightPoint(g, p.X, p.Y, p.Kind, p.Colour, ClusterLevel(p.Colour), s);
+            }
         }
+
+        // Three steady brightnesses (a light's Colour picks one), so a string of steady lights is not flat.
+        static float ClusterLevel(int variant) { return variant == 0 ? 0.7f : variant == 1 ? 0.85f : 1f; }
 
         // A garland of spruce in swags: short needles in a few greens all along it, and a woven heart (julehjerte)
         // hanging where two swags meet.
@@ -236,6 +336,15 @@ namespace JuleHygge
                 using (var shine = new SolidBrush(Color.FromArgb((int)(185 * br), 255, 255, 255))) g.FillEllipse(shine, x - w / 3.4f, y + 6.5f * s, w / 3, h / 3.4f);
                 return;
             }
+            if (kind == KindCluster)
+            {
+                // a tiny warm light: a golden glow round a small bright core (the band of them makes the light)
+                SoftGlow(g, x, y, 7.5f * s, Color.FromArgb((int)(80 * br), 255, 170, 60));
+                SoftGlow(g, x, y, 3f * s, Color.FromArgb((int)(220 * br), 255, 212, 128));
+                float rc = 0.95f * s;
+                using (var core = new SolidBrush(Color.FromArgb((int)(255 * (0.55f + 0.45f * br)), 255, 246, 214))) g.FillEllipse(core, x - rc, y - rc, 2 * rc, 2 * rc);
+                return;
+            }
             float f = kind == KindTiny ? 0.82f : 1f;
             SoftGlow(g, x, y, 8.5f * s * f, Color.FromArgb((int)(125 * br), 255, 178, 88));
             SoftGlow(g, x, y, 4.2f * s * f, Color.FromArgb((int)(215 * br), 255, 216, 150));
@@ -263,7 +372,7 @@ namespace JuleHygge
                 using (var lg = lightsBase.Begin()) DrawLightsBase(lg, style, W, S);
                 stylePoints = LightPointsFor(style, W, S);
             }
-            if (stylePics == null || stylePicsFor != style) { DisposeLightStyles(); stylePics = new Picture[4 * StyleColours * StyleLevels]; stylePicsFor = style; }
+            if (stylePics == null || stylePicsFor != style) { DisposeLightStyles(); stylePics = new Picture[5 * StyleColours * StyleLevels]; stylePicsFor = style; }
             memcpy(lightsPic.Pixels, lightsBase.Pixels, new UIntPtr((ulong)lightsPic.W * (ulong)lightsPic.H * 4));
             foreach (var p in stylePoints)
             {
@@ -274,6 +383,7 @@ namespace JuleHygge
                 int ax, ay, ph;
                 if (p.Kind == KindBulb) { ax = (int)Math.Ceiling(14 * S) + 2; ay = (int)Math.Ceiling(4 * S); ph = ay + (int)Math.Ceiling(24 * S) + 3; }
                 else if (p.Kind == KindC9) { ax = (int)Math.Ceiling(16 * S) + 2; ay = (int)Math.Ceiling(4 * S) + 1; ph = ay + (int)Math.Ceiling(28 * S) + 3; }
+                else if (p.Kind == KindCluster) { ax = ay = (int)Math.Ceiling(7.5f * S) + 2; ph = 2 * ay; }
                 else { ax = ay = (int)Math.Ceiling(8.5f * S) + 2; ph = 2 * ay; }
                 int slot = (p.Kind * StyleColours + p.Colour) * StyleLevels + level;
                 var pic = stylePics[slot];

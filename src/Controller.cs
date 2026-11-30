@@ -98,6 +98,8 @@ namespace JuleHygge
         // for the lights, candles on the window edges and a donkey cart for the plow (LayerMuertos.cs).
         public bool Muertos { get { return Cfg.Theme == 2; } }
         public bool Christmas { get { return Cfg.Theme == 0; } }
+        // Cluster lights round the windows (an experiment, LayerWindowLights.cs): only with the Christmas lights on.
+        public bool WindowLightsOn { get { return Cfg.WindowLights && Cfg.Lights && Christmas; } }
         // Halloween (Cfg.Theme 3), as the macOS version (OverlayHalloween.swift): autumn's leaves fall, jack-o'-lanterns
         // are carved in the snowman's place, a witch on her broom flies in Santa's, ghosts and children dressed up for
         // trick or treat walk in the nisser's, a string of pumpkin lanterns and bats hangs in the lights', black cats
@@ -502,10 +504,10 @@ namespace JuleHygge
             {
                 // With snow on windows the scan runs 4 times a second, so piles follow moved windows and fall
                 // soon after a minimize; every frame while a window with snow moves.
-                fsTimer = !Cfg.WindowSnow ? 1 : (LedgeMoving() ? 0 : 0.25f);
+                fsTimer = !Cfg.WindowSnow && !WindowLightsOn ? 1 : (LedgeMoving() ? 0 : 0.25f);
                 // Always detected: layers either pause or move the snow ground to the screen bottom.
                 FullscreenRect = GetFullscreenRect();
-                if (Cfg.WindowSnow || Ledges.Count > 0) UpdateLedges(ScanWindows());
+                if (Cfg.WindowSnow || WindowLightsOn || Ledges.Count > 0) UpdateLedges(ScanWindows());
             }
 
             topTimer -= dt;
