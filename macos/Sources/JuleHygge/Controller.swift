@@ -167,6 +167,9 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     var hotkeys: Hotkeys?
     var bossMode = false
     var soundWasSanta = true, soundWasPlow = true
+    // Santa's gifts (Gifts.swift): those dropped, and where he lets the next ones go on this trip (global x)
+    var gifts: [GiftDrop] = []
+    var giftPlaces: [F] = []
     private var countdownItem: NSMenuItem!
     private(set) var powerSave = false
 
@@ -194,6 +197,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         if cfg.firstRun == nil { cfg.firstRun = JuleClock.today; cfg.save() }
         buildStatusItem()
         buildOverlays()
+        testGifts()
         startHotkeys()
         startUpdater()
         let center = UNUserNotificationCenter.current()
@@ -384,6 +388,8 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
             overlays.append(ScreenOverlay(controller: self, screen: s))
         }
         if let v = virtualScene { overlays.append(v) }
+        for g in gifts { g.release() }
+        gifts.removeAll()   // (they lie on screens that are gone now)
         if bossMode { for o in overlays { o.blank() } }
         santaActive = false
         rockets.removeAll()
@@ -422,6 +428,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
 
         updateWind(dt)
         updateSanta(dt)
+        updateGifts(dt)
         updateSound(dt)
         updateSparks(dt)
         updatePlow(dt)
@@ -517,6 +524,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         }
         santaDir = R() < 0.5 ? 1 : -1
         santaX = santaDir > 0 ? santaMinX - 420 * santaScale : santaMaxX + 420 * santaScale
+        planGifts(minX: santaMinX, maxX: santaMaxX, virtual: target.isVirtual)   // (Christmas: a gift or two on the way)
         // ±10 % speed per trip, and the jingle plays at the same rate (a little faster and higher, or slower and lower)
         let pace = 0.9 + R() * 0.2
         jingleIndex = Int.random(in: 0..<jingles.count)

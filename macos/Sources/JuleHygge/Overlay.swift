@@ -339,7 +339,7 @@ final class ScreenOverlay {
     private var flakes: [Flake] = []
     private var heap: [F]
     private let heapStep: F = 4
-    private var nisser: [Nisse] = []
+    var nisser: [Nisse] = []
     /// How many nisser more or fewer than the chosen number are around right now (−2…+2).
     private var nisseOffset = 0
     /// Places lent to (−) or borrowed from (+) the neighbouring screens. A nisse that walks over to the neighbour
@@ -375,7 +375,12 @@ final class ScreenOverlay {
     var snowmanSprite: Sprite!
     private var sparkPool: DotPool!
     private let groundFill = CAShapeLayer(), groundLine = CAShapeLayer()
-    private let nisseLayer = CALayer()
+    let nisseLayer = CALayer()
+    /// Santa's gifts on and over this screen (Gifts.swift): a layer each for the box and its parachute.
+    let giftLayer = CALayer()
+    var giftLayers: [ObjectIdentifier: (box: CALayer, chute: CALayer)] = [:]
+    var giftImages: [Int: CGImage] = [:]
+    var parachute: CGImage?
     /// Snow piles on other apps' window edges: one fill + outline per window, rebuilt when the pile's version changes.
     private let ledgeLayer = CALayer()
     private var ledgeShapes: [Int: (fill: CAShapeLayer, line: CAShapeLayer, version: Int)] = [:]
@@ -526,6 +531,8 @@ final class ScreenOverlay {
         groundLine.lineWidth = 1.5 * S
         // the single leaves a leaf pile is made of lie over its fill (see renderLeafPile)
         leafPool = DotPool(in: root, screenHeight: h)
+        giftLayer.frame = root.bounds
+        root.addSublayer(giftLayer)
         nisseLayer.frame = root.bounds
         root.addSublayer(nisseLayer)
         plowBitPool = DotPool(in: root, screenHeight: h)
@@ -645,6 +652,7 @@ final class ScreenOverlay {
         updateSnow(dt)
         updateRain(dt)
         updatePlow(dt)
+        plowGifts()
         updateNisser(dt)
         if buildsSnowman { updateBuild(dt) }
 
@@ -656,6 +664,7 @@ final class ScreenOverlay {
         groundTimer -= dt
         if groundTimer <= 0 { groundTimer = 0.2; renderGround() }   // the pile changes slowly
         renderLedges()
+        renderGifts()
         renderNisser()
         renderPlow()
         renderSnow()
@@ -1627,8 +1636,8 @@ final class ScreenOverlay {
     var plowX: F { c.plow.gx - screenBounds.minX }
     var plowDir: F { c.plow.dir }
     var plowWheel: F { c.plow.wheel }
-    private var plowOnScreen: Bool { plowActive && plowX > -140 * S * plowScale && plowX < W + 140 * S * plowScale }
-    private var plowPileHeight: F { min(34, 4 + sqrt(c.plow.pushed / S) * 0.3) }
+    var plowOnScreen: Bool { plowActive && plowX > -140 * S * plowScale && plowX < W + 140 * S * plowScale }
+    var plowPileHeight: F { min(34, 4 + sqrt(c.plow.pushed / S) * 0.3) }
 
     /// True while snow chunks or smoke from the plow are still flying on this screen.
     var isBusy: Bool { !plowBits.isEmpty }
@@ -2007,6 +2016,7 @@ final class ScreenOverlay {
         // its own place to one side, and stay there (jumping when the Controller says so) until it is over.
         let gatherAt: F? = c.gatherAtClock && isPrimary && !isVirtual ? snowmanPos.map { $0.x - screenBounds.minX } : nil
         if gatherAt == nil { meetNisser() }
+        sendForGifts()   // (a gift Santa dropped goes to the nearest nisse with free hands, see Gifts.swift)
         for (place, n) in nisser.enumerated() {
             n.meetCooldown = max(0, n.meetCooldown - dt)
             if let cx = gatherAt, n.magic <= 0, n.meetTimer <= 0, !n.entering, !n.leaving, !n.crossing {
@@ -2049,6 +2059,7 @@ final class ScreenOverlay {
                 n.t += dt
                 continue
             }
+            if n.fetch != nil && fetchGift(n, dt) { continue }
             // Wrap at 200π (a whole number of periods for both the wave and the hat sway).
             n.t += dt
             if n.t > 200 * .pi { n.t -= 200 * .pi }

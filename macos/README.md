@@ -185,6 +185,7 @@ Et virtuelt kamera, der viser dig foran en levende julescene: nattehimmel, sneve
 | `JULE_TICKS=1` | skriver faktiske billeder/s til stderr |
 | `--indstillinger` / `--indstillinger=N` | åbner indstillingsvinduet ved start (side N, 0 = den første) |
 | `--indstillinger-billeder=MAPPE` | gemmer hver side i indstillingsvinduet som `side-N.png`, tegnet af vinduet selv uden at vise det, og afslutter |
+| `JULE_GIFTS=N` | N gaver svæver ned over den primære skærm lige efter start, uden julemanden |
 | `JULE_AUDIO_FAULT=hang=S,fail=N,lose=S` | lader lydsystemet fejle: den første start af lydmotoren hænger S sekunder (som når coreaudiod hænger), de første N starter mislykkes, eller motoren hører S sekunder efter start, at dens lydenhed er skiftet. `tools/lyd-haenger-test.sh [SEK] [FEJL]` kører det med lyd, julemand og sneplov og viser billeder/s og lydloggen |
 | `--skærmskift-test` | genopbygger overlay-vinduerne hvert 0,3 s (stresstest af skærmskift) |
 | `--lyd-test=MAPPE` | gemmer de syntetiserede lyde som WAV-filer (så man kan lytte til dem) og afslutter |

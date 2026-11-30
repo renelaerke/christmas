@@ -124,6 +124,8 @@ final class Nisse {
     /// `zoneBumps` counts the turns at the play zone since the last time.
     var magic: F = 0, magicTo: F = 0
     var zoneBumps = 0
+    /// The gift Santa dropped that this nisse is on its way to pick up (see Gifts.swift).
+    var fetch: GiftDrop?
     func refreshVariant() { variant = "\(tunicIndex)-\(carriesGift ? giftIndex : -1)" }
 }
 
