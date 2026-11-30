@@ -95,6 +95,16 @@ namespace JuleHygge
                 SiteX = lo + R() * (hi - lo);
                 State = Building;
                 T = R() * BuildTime * 0.95f;
+                // JULE_SNOWMAN_START=T[,X] (tests and pictures, as on macOS): the build starts T seconds along, X units
+                // from the screen's left edge. 893 gives the finished snowman and the snowball fight a few seconds in.
+                string at = Environment.GetEnvironmentVariable("JULE_SNOWMAN_START");
+                if (!string.IsNullOrEmpty(at))
+                {
+                    string[] parts = at.Split(',');
+                    float v;
+                    if (float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out v)) T = Math.Max(0, Math.Min(BuildTime - 1, v));
+                    if (parts.Length > 1 && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out v)) SiteX = v;
+                }
                 foreach (var k in Kids) k.X = k.TargetX = SiteX + (R() - 0.5f) * 80;
                 ErrorLog.Debug("snowman: building at x=" + (int)SiteX + ", " + (int)T + " s along");
             }
