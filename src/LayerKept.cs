@@ -177,6 +177,8 @@ namespace JuleHygge
             lightsTimer -= dt;
             if (lightsOn && lightsTimer > 0) return;
             lightsTimer = PS ? 0.25f : 0.1f;   // the twinkle is slow, so 4 updates/s is enough in power-save mode
+            // (the strands of the string along the eaves sway in the wind, which needs more updates)
+            if (PlainBulbs && LightStyleNow == LightsEaves) lightsTimer = PS ? 0.1f : 0.05f;
             // (the Christmas string has other forms than the coloured bulbs: see LayerLights.cs)
             if (PlainBulbs) { if (LightStyleNow == LightsColoured) RenderBulbs(); else RenderStyled(); }
             else using (var lg = lightsPic.Begin()) RenderLights(lg);
