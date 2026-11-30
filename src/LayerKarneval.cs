@@ -500,7 +500,7 @@ namespace JuleHygge
             FillRect(C(40, 110, 66), -76, -48, 56, 4);
             foreach (float wx in new[] { -62f, -34f }) { FillEllipse(dark, wx - 8, -16, 16, 16); FillEllipse(C(160, 164, 176), wx - 3, -11, 6, 6); }
             Line(dark, 2, -76, -44, -92, -34, true);
-            DrawSmallPerson(-100, 46, orange, KSkins[2], trousers, 0.08f, 1.3f, step);
+            DrawSmallPerson(-100, 46, orange, KSkins[3], trousers, 0.08f, 1.3f, step);
             // the two with brooms: the second one dances (he turns his broom and bounces)
             for (int i = 0; i < 2; i++)
             {
@@ -509,7 +509,7 @@ namespace JuleHygge
                 float sw = Sf(step * (dance ? 2 : 1) + i * 1.4);
                 var st = T.Save();
                 T.TranslateTransform(0, dance ? -Math.Abs(sw) * 3 : 0);
-                DrawSmallPerson(x, 48, orange, KSkins[i * 3], trousers, dance ? sw * 0.14f : 0.05f, 0.9f + sw * 0.35f, step + i);
+                DrawSmallPerson(x, 48, orange, KSkins[i == 1 ? 2 : 0], trousers, dance ? sw * 0.14f : 0.05f, 0.9f + sw * 0.35f, step + i);
                 // a cap, and the broom from the hands down to the ground in front
                 FillRect(orange, x - 5, -57.5f, 12, 3.6f);
                 T.Restore(st);

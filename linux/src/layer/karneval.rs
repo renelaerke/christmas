@@ -725,7 +725,7 @@ pub(super) fn street_sweepers(cr: &Context, ph: f64, wheel: f64) {
     round(cr, dark, 2.0, -76.0, -44.0, -92.0, -34.0);
     small_person(
         cr,
-        SmallPerson { x: -100.0, h: 46.0, cloth: orange, skin: K_SKINS[2], legs: trousers, sway: 0.08, arm: 1.3, step },
+        SmallPerson { x: -100.0, h: 46.0, cloth: orange, skin: K_SKINS[3], legs: trousers, sway: 0.08, arm: 1.3, step },
     );
     // the two with brooms: the second one dances (he turns his broom and bounces)
     for i in 0..2usize {
@@ -741,7 +741,7 @@ pub(super) fn street_sweepers(cr: &Context, ph: f64, wheel: f64) {
                 x,
                 h: 48.0,
                 cloth: orange,
-                skin: K_SKINS[i * 3],
+                skin: K_SKINS[if i == 1 { 2 } else { 0 }],
                 legs: trousers,
                 sway: if dance { sw * 0.14 } else { 0.05 },
                 arm: 0.9 + sw * 0.35,

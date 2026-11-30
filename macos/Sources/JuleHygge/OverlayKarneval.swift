@@ -397,7 +397,7 @@ extension ScreenOverlay {
         g.line(dark, 2, -76, -44, -92, -34, round: true)
         g.saveGState()
         g.translateBy(x: 0, y: 0)
-        drawSmallPerson(g, -100, 46, cloth: orange, skin: Self.cSkins[2], legs: C(60, 70, 110), sway: 0.08, arm: 1.3, step: step)
+        drawSmallPerson(g, -100, 46, cloth: orange, skin: Self.cSkins[3], legs: C(60, 70, 110), sway: 0.08, arm: 1.3, step: step)
         g.restoreGState()
         // the two with brooms: the second one dances (he turns his broom and bounces)
         for (i, x) in [F(20), 62].enumerated() {
@@ -405,7 +405,7 @@ extension ScreenOverlay {
             let sw = sin(step * (dance ? 2 : 1) + F(i) * 1.4)
             g.saveGState()
             g.translateBy(x: 0, y: dance ? -abs(sw) * 3 : 0)
-            drawSmallPerson(g, x, 48, cloth: orange, skin: Self.cSkins[i * 3], legs: C(60, 70, 110), sway: dance ? sw * 0.14 : 0.05,
+            drawSmallPerson(g, x, 48, cloth: orange, skin: Self.cSkins[i == 1 ? 2 : 0], legs: C(60, 70, 110), sway: dance ? sw * 0.14 : 0.05,
                             arm: 0.9 + sw * 0.35, step: step + F(i))
             // a cap, and the broom from the hands down to the ground in front
             g.fillRect(orange, x - 5, -57.5, 12, 3.6)
