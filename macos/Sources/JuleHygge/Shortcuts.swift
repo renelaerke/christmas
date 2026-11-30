@@ -14,6 +14,30 @@ extension Controller {
         }
     }
 
+    func hotkeyOf(_ action: Int) -> String { hotkeys?.key(action) ?? "" }
+    func hotkeyRefused(_ action: Int) -> Bool { hotkeys?.refused(action) ?? false }
+
+    /// Gives an action another key ("" = none), at once, and saves it. False if it is refused (another app has
+    /// it): the key is kept as chosen, so the settings window can show the warning.
+    @discardableResult
+    func setHotkey(_ action: Int, _ key: String) -> Bool {
+        guard let h = hotkeys else { return false }
+        let ok = h.set(action, key)
+        cfg.hotkeys[action] = h.key(action)
+        cfg.save()
+        return ok
+    }
+
+    /// A key chosen in the settings window while the keys are let go of: saved now, registered when they are taken again.
+    func rememberHotkey(_ action: Int, _ key: String) {
+        hotkeys?.remember(action, key)
+        cfg.hotkeys[action] = hotkeys?.key(action) ?? ""
+        cfg.save()
+    }
+
+    /// While the settings window reads a new key from the keyboard, the keys are let go of.
+    func suspendHotkeys(_ suspend: Bool) { if suspend { hotkeys?.suspend() } else { hotkeys?.resume() } }
+
     private func onHotkey(_ action: Int) {
         switch action {
         case Hotkeys.boss: toggleBoss()
@@ -23,13 +47,8 @@ extension Controller {
         case Hotkeys.plow: if !bossMode { sendPlow() }
         case Hotkeys.sound: toggleSound()
         case Hotkeys.settings:
-            // there is no settings window on the Mac yet: the key opens the menu, which has every option. Opened
-            // after the hotkey's event has been handled (the menu runs its own loop until it closes), with the app
-            // made active, so the menu takes the keyboard and closes with Esc or a click elsewhere.
-            DispatchQueue.main.async { [weak self] in
-                NSApp.activate(ignoringOtherApps: true)
-                self?.statusItem.button?.performClick(nil)
-            }
+            // (after the hotkey's event has been handled)
+            DispatchQueue.main.async { [weak self] in self?.showSettings() }
         default: break
         }
     }
@@ -57,6 +76,7 @@ extension Controller {
             if !cfg.sound && !cfg.plowSound { cfg.sound = true; cfg.plowSound = true }
         }
         cfg.save()
+        refreshSettings()
         notify("Jule-hygge", L(wasOn ? "Lyd fra" : "Lyd til"), opensCalendar: false)
     }
 

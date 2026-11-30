@@ -64,6 +64,17 @@ final class Hotkeys {
         return true
     }
 
+    /// Notes an action's new key while the keys are let go of (`suspend`): `resume` registers it with the others.
+    func remember(_ action: Int, _ text: String) {
+        unregister(action)
+        keys[action] = Self.normal(text)
+    }
+
+    /// Lets go of every key for a moment (while the settings window reads a new combination from the keyboard,
+    /// which must reach the window and not set off the action it has now), and takes them again.
+    func suspend() { for i in 0..<Self.count { unregister(i) } }
+    func resume() { for i in 0..<Self.count { set(i, keys[i]) } }
+
     private func unregister(_ action: Int) {
         if let r = refs[action] { UnregisterEventHotKey(r); refs[action] = nil }
     }
@@ -126,6 +137,24 @@ final class Hotkeys {
 
     /// The same key, written the one way `format` writes it ("" if it cannot be read).
     static func normal(_ text: String) -> String { parse(text).map { format($0.0, $0.1) } ?? "" }
+
+    /// What the user pressed in the settings window, as text: "" for a key that cannot be a hotkey. The text may
+    /// still be one `parse` refuses (no Ctrl, Alt or Cmd): the window says so.
+    static func fromEvent(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> String {
+        guard names_[Int(keyCode)] != nil else { return "" }
+        var mods: UInt32 = 0
+        if flags.contains(.control) { mods |= UInt32(controlKey) }
+        if flags.contains(.option) { mods |= UInt32(optionKey) }
+        if flags.contains(.shift) { mods |= UInt32(shiftKey) }
+        if flags.contains(.command) { mods |= UInt32(cmdKey) }
+        return format(mods, UInt32(keyCode))
+    }
+
+    /// A part of a key as the Mac shows it on a key cap: ⌃ ⌥ ⇧ ⌘ for the modifiers.
+    static func cap(_ part: String) -> String {
+        ["Ctrl": "⌃", "Alt": "⌥", "Shift": "⇧", "Cmd": "⌘", "Space": "␣", "Return": "↩", "Tab": "⇥",
+         "Left": "←", "Right": "→", "Up": "↑", "Down": "↓", "Delete": "⌦"][part] ?? part
+    }
 
     /// For a menu item: the key equivalent and modifier mask that make the menu show the key beside the item
     /// ("⌃⌥⇧H"). nil for none, or for a key the menu cannot show as a single character.

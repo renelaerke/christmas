@@ -44,7 +44,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     /// The offscreen "third screen" behind the user in the virtual camera; only exists while the camera is in use.
     private var virtualScene: ScreenOverlay?
     private(set) lazy var camera = VirtualCamera(controller: self)
-    private let cameraInstaller = CameraInstaller()
+    let cameraInstaller = CameraInstaller()
     func installCamera() { cameraInstaller.install() }
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
@@ -136,7 +136,6 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         "Nisser": "Karnevalsoptog", "Antal nisser pr. skærm": "Antal narre pr. skærm",
         "Send julemanden ind i kameraet": "Send festvognen ind i kameraet",
         "Nisser og sne foran mig i kameraet": "Narre og konfetti foran mig i kameraet", "Julelys": "Vimpler og narrehuer"]
-    private var carnivalItem: NSMenuItem!
     /// The drums' beat, in seconds (120 to the minute), and how many beats have gone: carnival's walkers step in
     /// time with it on every screen, and the band on the truck plays to it, whether the sound is on or not.
     static let beat = 0.5
@@ -159,16 +158,16 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         beatCount += step
     }
     /// What Halloween has its own item for: in the camera one choice of costume
-    /// (`halloweenCameraItem`: a witch's hat or a pumpkin head) in place of hat, beard and suit.
+    /// ("Udklædning i kameraet" in the settings window: a witch's hat or a pumpkin head) in place of hat, beard and suit.
     static let halloweenHidden: Set<String> = [
         "Nissehue på i kameraet", "Nisseskæg i kameraet", "Nissedragt i kameraet"]
-    private var kiteItem: NSMenuItem!, halloweenCameraItem: NSMenuItem!
-    private var pauseItem: NSMenuItem!, sendSantaItem: NSMenuItem!, sendPlowItem: NSMenuItem!
+    private var pauseItem: NSMenuItem!, sendSantaItem: NSMenuItem!, sendPlowItem: NSMenuItem!, settingsItem: NSMenuItem!
+    var settingsWindow: SettingsWindow?
     // global hotkeys and boss mode (Shortcuts.swift)
     var hotkeys: Hotkeys?
     var bossMode = false
     var soundWasSanta = true, soundWasPlow = true
-    private var countdownItem: NSMenuItem!,snowmanItem: NSMenuItem!, autostartItem: NSMenuItem!
+    private var countdownItem: NSMenuItem!
     private(set) var powerSave = false
 
     var santaY: F { santaY0 + sin(santaPhase * 0.9) * 40 * santaScale }
@@ -223,7 +222,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     }
 
     /// Carnival's music takes a moment to make: it is made ahead of time when the theme and its sound are on.
-    private func warmCarnivalSound() {
+    func warmCarnivalSound() {
         guard theme == .karneval, cfg.sound else { return }
         (carnival == .rhein ? marchTune : drumTune).warm()
     }
@@ -275,7 +274,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
 
     /// Frames follow the display's refresh (a display link), so at e.g. 20 fps on a 120 Hz screen every frame
     /// lands exactly 6 refreshes apart. A plain Timer drifts against the refresh and makes motion judder.
-    private func startTimer() {
+    func startTimer() {
         stopTicker()
         let fps = desiredFps
         currentFps = fps
@@ -304,7 +303,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         tick()
     }
 
-    private func updatePowerSave() {
+    func updatePowerSave() {
         var onBattery = false
         if let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
            let type = IOPSGetProvidingPowerSourceType(blob)?.takeUnretainedValue() as String? {
@@ -377,7 +376,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
-    private func buildOverlays() {
+    func buildOverlays() {
         for o in overlays { o.close() }
         overlays.removeAll()
         for s in NSScreen.screens {
@@ -1204,7 +1203,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
 
     /// Another theme was chosen in the menu: the ofrenda is taken down, so a new one is built from its first step
     /// the next time De dødes dag is chosen.
-    private func themeChanged() {
+    func themeChanged() {
         cfg.ofrendaSeconds = 0
         ofrendaSaveTimer = 0
         celebrateAt = -1
@@ -1247,11 +1246,10 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     /// is not called nisser there (none = the same title; an empty title = that folk has no such thing, so the item
     /// is hidden).
     private var themedItems: [(item: NSMenuItem, jul: String, efteraar: String?, muertos: String?, folk: [Folk: String])] = []
-    private var folkItem: NSMenuItem!
     /// Every menu item with its Danish title, which is the key to its text in the user's language (see Lang). The
     /// titles are set each time the menu opens, so a change of language shows at once.
     private var titledItems: [(item: NSMenuItem, da: String)] = []
-    private var calendarItem: NSMenuItem!, versionItem: NSMenuItem!, languageItem: NSMenuItem!
+    private var calendarItem: NSMenuItem!
 
     private func themed(_ it: NSMenuItem, _ efteraar: String?, _ muertos: String?, alfer: String? = nil, folk: [Folk: String] = [:]) -> NSMenuItem {
         themedItems.append((it, it.title, efteraar, muertos, alfer.map { [.alfer: $0] } ?? folk))
@@ -1286,101 +1284,27 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         menu.addItem(themed(countdownItem, nil, nil))
         menu.addItem(themed(.separator(), nil, nil))
 
-        menu.addItem(choice("Tema", Theme.names, [0, 1, 2, 3, 4, 5], { $0.theme }, { [unowned self] in if $0.theme != $1 { $0.theme = $1; themeChanged() } }))
-        menu.addItem(themed(toggle("Snevejr", { $0.snow }, { $0.snow = $1 }), "Løvfald", "Kronblade fra tagetes"))
-        menu.addItem(themed(choice("Snemængde", ["Let sne", "Normal", "Snestorm", "Skiftende vejr"], [0, 1, 2, 3], { $0.snowLevel }, { $0.snowLevel = $1 }),
-                            "Mængde af blade", "Mængde af kronblade", choices: ["Få blade", nil, "Efterårsstorm", nil], muertosChoices: ["Få kronblade", nil, "Kronbladsstorm", nil]))
-        menu.addItem(themed(toggle("Sne i bunden af skærmen", { $0.snowGround }, { $0.snowGround = $1 }), "Blade i bunden af skærmen", "Tagetes-tæppe i bunden af skærmen"))
-        menu.addItem(themed(toggle("Sne på vinduerne", { $0.windowSnow }, { $0.windowSnow = $1 }), "Blade på vinduerne", "Kronblade på vinduerne"))
-        snowmanItem = toggle("Snemand", { $0.snowman }, { $0.snowman = $1 })
-        menu.addItem(themed(snowmanItem, "Høstak med fugleskræmsel", "Ofrenda (alter)"))
-        // which carnival: only shown in the Karneval theme (the walkers and all the rest change at once)
-        carnivalItem = choice("Karneval fra", ["Automatisk efter sprog og land"] + Carnival.names, [0] + Carnival.allCases.map(\.rawValue),
-                              { $0.carnival }, { [unowned self] in $0.carnival = $1; buildOverlays() })
-        menu.addItem(carnivalItem)
-        // the kite only exists in autumn: shown there, hidden in the Christmas theme
-        kiteItem = toggle("Drage", { $0.kite }, { $0.kite = $1 })
-        menu.addItem(kiteItem)
-        menu.addItem(.separator())
-
-        menu.addItem(themed(toggle("Julemanden", { $0.santa }, { $0.santa = $1 }), "Trækgæs", "Monarksommerfugle"))
+        // The menu keeps the quick actions; every option is in the settings window (SettingsWindow.swift).
         sendSantaItem = item("Send julemanden afsted nu!") { [unowned self] _ in
             if screensPausedForCamera { sendSantaToCamera() } else { launchSanta() }
         }
         menu.addItem(themed(sendSantaItem, "Send gæssene afsted nu!", "Send sommerfuglene afsted nu!"))
-        menu.addItem(themed(toggle("Lyd: bjælder og jingle når julemanden flyver", { $0.sound }, { $0.sound = $1 }), "Lyd: gåsetræk når gæssene flyver", "Lyd: guitar og marimba når sommerfuglene flyver"))
-        menu.addItem(.separator())
-
-        menu.addItem(themed(toggle("Sneplov rydder sneen", { $0.plow }, { $0.plow = $1 }), "Løvsuger rydder bladene", "Æselkærre samler kronbladene"))
         sendPlowItem = item("Send sneploven ud nu!") { [unowned self] _ in sendPlow() }
         menu.addItem(themed(sendPlowItem, "Send løvsugeren ud nu!", "Send æselkærren ud nu!"))
-        menu.addItem(themed(toggle("Lyd: motor, skraben og horn fra sneploven", { $0.plowSound }, { $0.plowSound = $1 }), "Lyd: motor, sug og horn fra løvsugeren", "Lyd: hovtramp, hjulknirk og æselbrøl fra æselkærren"))
-        menu.addItem(choice("Lydstyrke", ["Lav", "Middel", "Høj"], [0, 1, 2], { $0.soundLevel }, { $0.soundLevel = $1 }))
-        menu.addItem(.separator())
-
-        menu.addItem(themed(toggle("Nisser", { $0.nisser }, { $0.nisser = $1 }), "Pindsvin og egern", "Calacas (skeletter)",
-                            folk: [.alfer: "Alfer", .wichtel: "Wichtel", .kabouter: "Kabouters", .paekapikk: "Päkapikud"]))
-        menu.addItem(themed(choice("Antal nisser pr. skærm", ["1", "2", "3", "5", "8", "12"], [1, 2, 3, 5, 8, 12], { $0.nisseCount }, { $0.nisseCount = $1 }),
-                            "Antal dyr pr. skærm", "Antal calacas pr. skærm", choices: [],
-                            folk: [.alfer: "Antal alfer pr. skærm", .wichtel: "Antal Wichtel pr. skærm", .kabouter: "Antal kabouters pr. skærm", .paekapikk: "Antal päkapikud pr. skærm"]))
-        // Nisser or elves: automatic follows the Mac's language and region; the other two are for when that is wrong.
-        // The walkers change clothes at once (their pictures are kept per folk), so nothing is rebuilt.
-        // (In autumn and on the Day of the Dead the walkers are animals and calacas, whatever the folk: hidden there.)
-        folkItem = choice("Nisser eller alfer", ["Automatisk efter sprog og land"] + Folk.names, [0] + Folk.allCases.map(\.rawValue), { $0.folk }, { $0.folk = $1 })
-        menu.addItem(themed(folkItem, nil, nil))
-        menu.addItem(.separator())
-
-        menu.addItem(themed(choice("Strømspare",
-                            ["Fra - fuld sne på hele skærmen", "Til - sne kun nederst, stille blæser", "Kun på batteri eller i strømsparetilstand"],
-                            [0, 1, 2], { $0.powerSave }, { [unowned self] in $0.powerSave = $1; updatePowerSave() }),
-                            "Strømspare", "Strømspare", choices: ["Fra - blade på hele skærmen", "Til - blade kun nederst, stille blæser", nil], muertosChoices: ["Fra - kronblade på hele skærmen", "Til - kronblade kun nederst, stille blæser", nil]))
-        menu.addItem(themed(choice("Billedfrekvens",
-                            ["12 billeder/s - mindst strøm", "20 billeder/s - normal", "30 billeder/s - glattere sne", "60 billeder/s - helt glat, mest strøm"],
-                            [12, 20, 30, 60], { $0.frameRate }, { [unowned self] in $0.frameRate = $1; startTimer() }),
-                            "Billedfrekvens", "Billedfrekvens", choices: [nil, nil, "30 billeder/s - glattere løvfald", nil], muertosChoices: [nil, nil, "30 billeder/s - glattere kronbladsfald", nil]))
+        // (only meaningful while an app uses JuleHygge Kamera: shown only then)
         santaCameraItem = item("Send julemanden ind i kameraet") { [unowned self] _ in sendSantaToCamera() }
         plowCameraItem = item("Send sneploven ind i kameraet") { [unowned self] _ in sendPlowToCamera() }
         menu.addItem(themed(santaCameraItem, "Send gæssene ind i kameraet", "Send sommerfuglene ind i kameraet"))
         menu.addItem(themed(plowCameraItem, "Send løvsugeren ind i kameraet", "Send æselkærren ind i kameraet"))
-        // Halloween has one choice in the place of hat, beard and suit: the two costumes are alternatives
-        halloweenCameraItem = choice("Udklædning i kameraet", ["Ingen", "Heksehat og heksenæse", "Græskarhoved"], [0, 1, 2], { $0.cameraHalloween }, { $0.cameraHalloween = $1 })
-        menu.addItem(halloweenCameraItem)
-        menu.addItem(themed(toggle("Nissehue på i kameraet", { $0.cameraHat }, { $0.cameraHat = $1 }), "Sydvest på i kameraet", "Blomsterkrans i håret i kameraet",
-                            folk: [.alfer: "Alfehue på i kameraet", .wichtel: "Wichtelhue på i kameraet", .kabouter: "Kabouterhue på i kameraet", .paekapikk: "Päkapikk-hue på i kameraet"]))
-        menu.addItem(themed(toggle("Nisseskæg i kameraet", { $0.cameraBeard }, { $0.cameraBeard = $1 }), nil, "Calavera-sminke på ansigtet i kameraet",
-                            folk: [.alfer: "", .wichtel: "Wichtelskæg i kameraet", .kabouter: "Kabouterskæg i kameraet", .paekapikk: ""]))
-        menu.addItem(themed(toggle("Nissedragt i kameraet", { $0.cameraSuit }, { $0.cameraSuit = $1 }), "Regnfrakke i kameraet", nil,
-                            folk: [.alfer: "Alfedragt i kameraet", .wichtel: "Wichtelfrakke i kameraet", .kabouter: "Kabouterjakke i kameraet", .paekapikk: "Päkapikk-dragt i kameraet"]))
-        menu.addItem(themed(toggle("Nisser og sne foran mig i kameraet", { $0.cameraFront }, { $0.cameraFront = $1 }), "Dyr og blade foran mig i kameraet", "Calacas og kronblade foran mig i kameraet",
-                            folk: [.alfer: "Alfer og sne foran mig i kameraet", .wichtel: "Wichtel og sne foran mig i kameraet", .kabouter: "Kabouters og sne foran mig i kameraet", .paekapikk: "Päkapikud og sne foran mig i kameraet"]))
-        menu.addItem(item("Installér JuleHygge Kamera (baggrund i Teams)…") { [unowned self] _ in cameraInstaller.install() })
-        menu.addItem(toggle("Pause skærmene mens JuleHygge Kamera bruges", { $0.cameraPausesScreens }, { $0.cameraPausesScreens = $1 }))
-        menu.addItem(item("Fjern JuleHygge Kamera") { [unowned self] _ in cameraInstaller.remove() })
-        menu.addItem(item("Licenser…") { _ in LicenseWindow.show() })
         menu.addItem(.separator())
-        menu.addItem(themed(toggle("Julelys", { $0.lights }, { $0.lights = $1 }), "Løvranke med lygter", "Papel picado"))
-        menu.addItem(toggle("Vis på alle skærme", { $0.allScreens }, { [unowned self] in $0.allScreens = $1; buildOverlays() }))
-        menu.addItem(toggle("Pause ved fuldskærm (spil/film)", { $0.pauseFullscreen }, { $0.pauseFullscreen = $1 }))
-        autostartItem = item("Start ved login") { it in
-            Self.setAutostart(!Self.autostart)
-            it.state = Self.autostart ? .on : .off
-        }
-        menu.addItem(autostartItem)
-        menu.addItem(.separator())
-        languageItem = languageMenu()
-        menu.addItem(languageItem)
-        menu.addItem(.separator())
-        versionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        versionItem.isEnabled = false
-        menu.addItem(versionItem)
-        if Updater.isReleaseBuild {
-            menu.addItem(toggle("Opdatér automatisk", { $0.autoUpdate }, { $0.autoUpdate = $1 }))
-            menu.addItem(item("Søg efter opdatering nu") { [unowned self] _ in checkForUpdate(manual: true) })
-        }
-        menu.addItem(.separator())
+        // the theme is the one setting that is also here: it is what one changes with the seasons
+        menu.addItem(choice("Tema", Theme.names, [0, 1, 2, 3, 4, 5], { $0.theme }, { [unowned self] in if $0.theme != $1 { $0.theme = $1; themeChanged(); refreshSettings() } }))
         // boss mode: hides everything until it is chosen again (also a hotkey, see Shortcuts.swift)
         pauseItem = item("Pause (skjul alt)") { [unowned self] _ in toggleBoss() }
         menu.addItem(pauseItem)
+        settingsItem = item("Indstillinger...") { [unowned self] _ in showSettings() }
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
         menu.addItem(item("Afslut") { [unowned self] _ in exit() })
         statusItem.menu = menu
         // Test aid: JULE_MENU_DUMP=FILE writes the menu as it would open, one line per item (to check a language).
@@ -1399,64 +1323,26 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        // only meaningful while an app (Teams, Photo Booth…) uses JuleHygge Kamera
-        let inCamera = virtualScene != nil
-        santaCameraItem.isEnabled = inCamera
-        plowCameraItem.isEnabled = inCamera
-        santaCameraItem.toolTip = inCamera ? nil : L("Virker når JuleHygge Kamera er i brug i Teams eller en anden app")
-        plowCameraItem.toolTip = santaCameraItem.toolTip
-        let autumn = theme == .efteraar, muertos = theme == .muertos
         // every text in the user's language: first each item's own title, then the ones that follow the theme
-        // and the folk, then the ones with a number or a name in them
+        // and the folk (see themeText)
         for t in titledItems { t.item.title = L(t.da) }
         for t in themedItems {
-            let own = t.folk[folk]
-            if theme == .karneval {
-                t.item.isHidden = t.muertos == nil || Self.karnevalHidden.contains(t.jul)
-                let own = carnival == .rhein ? Self.rheinTitles[t.jul] : nil
-                if !t.item.isSeparatorItem { t.item.title = L(own ?? Self.karnevalTitles[t.jul] ?? t.jul) }
-            } else if theme == .nytaar {
-                t.item.isHidden = Self.nytaarHidden.contains(t.jul)
-                if !t.item.isSeparatorItem { t.item.title = L(Self.nytaarTitles[t.jul] ?? t.jul) }
-            } else if theme == .halloween {
-                // (hidden where the Day of the Dead hides it too: the calendar, the countdown, the choice of folk)
-                t.item.isHidden = t.muertos == nil || Self.halloweenHidden.contains(t.jul)
-                if !t.item.isSeparatorItem { t.item.title = L(Self.halloweenTitles[t.jul] ?? t.jul) }
-            } else if muertos {
-                t.item.isHidden = t.muertos == nil
-                if !t.item.isSeparatorItem { t.item.title = L(t.muertos ?? t.jul) }
-            } else {
-                t.item.isHidden = autumn ? t.efteraar == nil : own == ""
-                if !t.item.isSeparatorItem { t.item.title = L(autumn ? (t.efteraar ?? t.jul) : (own ?? t.jul)) }
-            }
+            let text = themeText(t.jul, t.efteraar, t.muertos, folk: t.folk)
+            t.item.isHidden = text == nil
+            if !t.item.isSeparatorItem, let text { t.item.title = text }
         }
         calendarItem.attributedTitle = NSAttributedString(string: L("Julekalender…"), attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)])
-        folkItem.submenu?.items.first?.title = L("Automatisk efter sprog og land ({0})", L(Folk.system.name))
-        versionItem.title = Updater.isReleaseBuild ? L("Version {0}", Updater.current) : L(Updater.notUpdatingReason)
-        // (the menu "Sprog" also says "Language", so it can be found by someone who cannot read the language chosen)
-        languageItem.title = L("Sprog") == "Language" ? "Language" : L("Sprog") + " / Language"
-        let chosen = Lang.all[cfg.language] != nil ? cfg.language : ""
-        for it in languageItem.submenu?.items ?? [] { it.state = (it.representedObject as? String) == chosen ? .on : .off }
-        languageItem.submenu?.items.first?.title = L("Automatisk ({0})", Lang.all[Lang.automatic]?.name ?? Lang.automatic)
-        kiteItem.isHidden = !autumn
-        carnivalItem.isHidden = theme != .karneval
-        carnivalItem.submenu?.items.first?.title = L("Automatisk efter sprog og land ({0})", L(Carnival.system.name))
-        halloweenCameraItem.isHidden = theme != .halloween
         countdownItem.title = theme == .nytaar ? newYearCountdown() : Self.countdown()
-        // (the Christmas snowman has no stage: the children build it while you watch)
-        if theme == .karneval {
-            snowmanItem.title = L(carnival == .rhein ? "Pragtvogn (trin {0} af {1})" : "Karnevalsvogn (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage)
-        }
-        else if theme == .nytaar { snowmanItem.title = L("Ur med pynt (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage) }
-        else if theme == .halloween { snowmanItem.title = L("Græskarlygter (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage) }
-        else if muertos { snowmanItem.title = L("Ofrenda (alter) (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage) }
-        else if autumn { snowmanItem.title = L("Høstak med fugleskræmsel (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage) }
-        autostartItem.state = Self.autostart ? .on : .off
+        // only meaningful while an app (Teams, Photo Booth…) uses JuleHygge Kamera
+        let inCamera = virtualScene != nil
+        santaCameraItem.isHidden = !inCamera || santaCameraItem.isHidden
+        plowCameraItem.isHidden = !inCamera || plowCameraItem.isHidden
         pauseItem.state = bossMode ? .on : .off
         // the keys that work are shown beside what they do
         showHotkey(pauseItem, Hotkeys.boss)
         showHotkey(sendSantaItem, Hotkeys.santa)
         showHotkey(sendPlowItem, Hotkeys.plow)
+        showHotkey(settingsItem, Hotkeys.settings)
     }
 
     /// `title` is Danish and is shown in the user's language (false: it is a name or a number, shown as it is).
@@ -1467,25 +1353,6 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         it.target = a
         if translated { titledItems.append((it, title)) }
         return it
-    }
-
-    /// The menu "Sprog": automatic (the Mac's own language, or English when there is no file for it), and every
-    /// language there is a file for, each under its own name.
-    private func languageMenu() -> NSMenuItem {
-        let parent = NSMenuItem(title: "Sprog", action: nil, keyEquivalent: "")
-        let sub = NSMenu()
-        sub.autoenablesItems = false
-        for (name, code) in [("", "")] + Lang.listed.map({ ($0.name, $0.code) }) {
-            let it = item(name, translated: false) { [unowned self] _ in
-                cfg.language = code
-                Lang.setting = code
-                cfg.save()
-            }
-            it.representedObject = code
-            sub.addItem(it)
-        }
-        parent.submenu = sub
-        return parent
     }
 
     private func toggle(_ title: String, _ get: @escaping (Settings) -> Bool, _ set: @escaping (Settings, Bool) -> Void) -> NSMenuItem {
@@ -1545,7 +1412,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     }
 
     /// manual = the user asked from the menu, so every outcome is reported.
-    private func checkForUpdate(manual: Bool) {
+    func checkForUpdate(manual: Bool) {
         if updateRunning { return }
         updateRunning = true
         DispatchQueue.global(qos: .utility).async {

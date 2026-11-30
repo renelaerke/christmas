@@ -81,7 +81,7 @@ if let a = args.first(where: { $0.hasPrefix("--nissedragt-test=") }) {
     exit(0)
 }
 let isChild = ProcessInfo.processInfo.environment["JULE_SUPERVISOR"] != nil
-let testFlags = ["--nissehue-test", "--vejr-test", "--opdatering-test", "--kamera-replay", "--kamera-scene-test", "--kalender", "--julemand", "--sneplov", "--snapshot", "--effekt", "--skærmskift-test"]
+let testFlags = ["--nissehue-test", "--vejr-test", "--opdatering-test", "--kamera-replay", "--kamera-scene-test", "--kalender", "--julemand", "--sneplov", "--snapshot", "--effekt", "--skærmskift-test", "--indstillinger"]
 let wantsSupervisor = !isChild && ProcessInfo.processInfo.environment["JULE_NO_SUPERVISOR"] == nil
     && !args.dropFirst().contains(where: { a in testFlags.contains(where: { a.hasPrefix($0) }) })
 if wantsSupervisor {
@@ -128,6 +128,15 @@ if let icon = AppIcon.image(size: 512, background: true, scale: 1) { app.applica
 Controller.migrateAutostart()
 let controller = Controller()
 if args.contains("--kalender") { controller.showCalendar() }
+// --indstillinger opens the settings window at start (--indstillinger=N on page N); --indstillinger-billeder=DIR
+// saves every page as a PNG, drawn by the window without showing it, and quits.
+if let a = args.first(where: { $0.hasPrefix("--indstillinger-billeder=") }) {
+    controller.writeSettingsPictures(to: String(a.dropFirst(25)))
+    exit(0)
+}
+if let a = args.first(where: { $0 == "--indstillinger" || $0.hasPrefix("--indstillinger=") }) {
+    DispatchQueue.main.async { controller.showSettings(page: Int(a.dropFirst(16))) }
+}
 // --sneplov sends the snow plow after 3 s; --sneplov=N after N seconds (handy for testing).
 for a in args {
     if a == "--sneplov" { controller.sendPlowAfter(3) }
