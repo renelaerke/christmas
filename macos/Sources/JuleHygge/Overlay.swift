@@ -613,7 +613,14 @@ final class ScreenOverlay {
                 g.setStrokeColor(st); g.setLineWidth(shape.lineWidth); g.addPath(path); g.strokePath()
             }
         } else if let c = l.contents, CFGetTypeID(c as CFTypeRef) == CGImage.typeID {
-            g.draw(c as! CGImage, in: r)
+            var img = c as! CGImage
+            let cr = l.contentsRect
+            if cr != CGRect(x: 0, y: 0, width: 1, height: 1) {
+                // (a part of the picture: the garland's slices)
+                let w = CGFloat(img.width), h = CGFloat(img.height)
+                if let part = img.cropping(to: CGRect(x: cr.minX * w, y: (1 - cr.maxY) * h, width: cr.width * w, height: cr.height * h).integral) { img = part }
+            }
+            g.draw(img, in: r)
         } else if let sprite = l.delegate as? Sprite {
             sprite.draw(l, in: g)
         }
@@ -2864,9 +2871,9 @@ final class ScreenOverlay {
     // is a separate layer whose opacity twinkles via a Core Animation loop, so the twinkle costs no CPU.
     private func renderLightsLayer() {
         guard cfg.lights && c.theme.hasLights else { lightsSprite.hide(); lightsLayer.isHidden = true; return }
-        if lightsSprite.layer.isHidden { lightsSprite.place(CGRect(x: 0, y: lightsTop, width: W, height: lightsHeight)) }
-        if !bulbsBuilt { buildBulbs(); bulbsBuilt = true }
+        if !bulbsBuilt { buildBulbs(); buildSwaySlices(); bulbsBuilt = true }
         lightsLayer.isHidden = false
+        swayLights()
         // The twinkle is slow, so 10 updates/s (5 in power-save mode) is plenty.
         lightsTimer -= 1
         if lightsTimer <= 0 {
@@ -2881,6 +2888,66 @@ final class ScreenOverlay {
         }
     }
     private var lightsTimer = 0
+
+    // ------------------------------------------------------------------ the garlands sway in the wind
+    // Every garland, whatever hangs on it (bulbs, lanterns, papel picado, pumpkins, pennants, fringe, the spruce,
+    // icicles, the strands along the eaves), hangs between hooks along the top and gives in the wind: what hangs
+    // deepest moves furthest. The string is drawn once into a picture (`renderLights`), cut into narrow upright
+    // slices, and each slice is sheared about its top edge by the wind; the lit bulbs (their own layers) are moved
+    // into the slice they hang in, so they go along. The lean follows the wind's strength and direction, and a slow
+    // wave runs along the string on top of it, so it never hangs quite still. Shearing a layer is Core Animation's
+    // work: nothing is drawn again.
+    private var swaySlices: [CALayer] = []
+    private let swaySliceWidth: F = 40
+
+    private func buildSwaySlices() {
+        let band = lightsHeight + 4 * S
+        guard let img = renderImage(width: W, height: band, scale: backingScale, { g in
+            g.translateBy(x: 0, y: -lightsTop)
+            renderLights(g)
+        }) else { return }
+        lightsSprite.hide()
+        let sw = swaySliceWidth * S
+        var x0: F = 0
+        while x0 < W {
+            let w = min(sw, W - x0)
+            let l = CALayer()
+            l.actions = ["transform": NSNull(), "position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
+            l.contents = img
+            l.contentsScale = backingScale
+            l.contentsRect = CGRect(x: x0 / W, y: 0, width: w / W, height: 1)
+            l.bounds = CGRect(x: 0, y: 0, width: w, height: band)
+            l.anchorPoint = CGPoint(x: 0.5, y: 1)              // the top edge: where the string hangs from its hooks
+            l.position = CGPoint(x: x0 + w / 2, y: H - lightsTop)
+            lightsLayer.insertSublayer(l, at: UInt32(swaySlices.count))
+            swaySlices.append(l)
+            x0 += w
+        }
+        // the lit bulbs and lights go into the slice they hang in
+        let bottom = H - lightsTop - band
+        for l in (lightsLayer.sublayers ?? []) where !swaySlices.contains(where: { $0 === l }) {
+            let f = l.frame
+            let i = max(0, min(swaySlices.count - 1, Int(f.midX / sw)))
+            let s0 = F(i) * sw
+            l.removeFromSuperlayer()
+            l.frame = f.offsetBy(dx: -s0, dy: -bottom)
+            swaySlices[i].addSublayer(l)
+        }
+    }
+
+    private func swayLights() {
+        guard !swaySlices.isEmpty else { return }
+        // (the wind's strength: about 1 in a storm, a little either way otherwise)
+        let wind = max(-1.5, min(1.5, c.wind / 140))
+        let t = c.time
+        for l in swaySlices {
+            let gx = Double(l.position.x + screenBounds.minX) / Double(S)   // (in units, so the wave lines up across screens)
+            let lean = wind * 0.16
+                + F(0.045 * sin(t * 0.85 - gx / 260)) * (0.6 + abs(wind))
+                + F(0.02 * sin(t * 2.1 - gx / 95))
+            l.setAffineTransform(CGAffineTransform(a: 1, b: 0, c: -lean, d: 1, tx: 0, ty: 0))
+        }
+    }
 
     private func forEachBulb(_ body: (_ idx: Int, _ bx: F, _ by: F) -> Void) {
         let span = 230 * S, sag = 22 * S, top = lightsTop + 1
