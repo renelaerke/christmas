@@ -64,6 +64,8 @@ if let a = args.first(where: { $0.hasPrefix("--opdatering-test=") }) {
 }
 // --sprog-test: prints the languages found for the menu, the automatic choice, and what each lacks; and quits.
 if args.contains("--sprog-test") { Lang.test(); exit(0) }
+// --lys-test=DIR: every form of the Christmas string into one picture (DIR/julelys.png), without a screen
+if let a = args.first(where: { $0.hasPrefix("--lys-test=") }) { LightStyles.test(dir: String(a.dropFirst(11))); exit(0) }
 
 // --folk-test: prints whether this Mac's language and region give nisser or elves (and the rule for other
 // locales), and quits. JULE_LOCALE=en_US pretends to be that locale.

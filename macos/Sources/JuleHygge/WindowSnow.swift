@@ -24,6 +24,9 @@ final class Ledge {
     /// Bumped whenever the drawn shape changes, so each overlay only rebuilds its path when needed.
     var version = 0
     var hasSnow = false
+    /// The windows in front of this one (their whole frames): the lights round its edges are hidden where these
+    /// cover them (WindowLights.swift).
+    var front: [CGRect] = []
 
     init(id: Int, rect: CGRect) {
         self.id = id; self.rect = rect; self.settled = rect
@@ -132,6 +135,7 @@ extension Controller {
         let pileRoom: F = 16   // a window in front just above the edge still hides the snow
         for (i, w) in wins.enumerated() {
             seen.insert(w.id)
+            let front = wins[..<i].map(\.rect)
             let y = w.rect.minY
             var vis: [(F, F)] = [(w.rect.minX + 6, w.rect.maxX - 6)]   // rounded corners
             for f in wins[..<i] where f.rect.minY < y + 1 && f.rect.maxY > y - pileRoom {
@@ -154,12 +158,14 @@ extension Controller {
                     l.settled = l.rect
                     l.moving = false; l.version += 1
                 }
+                l.front = front
                 if l.visible.count != vis.count || zip(l.visible, vis).contains(where: { $0.0 != $1.0 || $0.1 != $1.1 }) {
                     l.visible = vis; l.version += 1
                 }
             } else {
                 let l = Ledge(id: w.id, rect: w.rect)
                 l.visible = vis
+                l.front = front
                 ledges[w.id] = l
             }
         }

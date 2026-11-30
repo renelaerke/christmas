@@ -383,6 +383,10 @@ final class ScreenOverlay {
     var parachute: CGImage?
     /// Snow piles on other apps' window edges: one fill + outline per window, rebuilt when the pile's version changes.
     private let ledgeLayer = CALayer()
+    /// The cluster lights round the windows (WindowLights.swift): a layer per side of a window, under the snow on it.
+    let frameLightLayer = CALayer()
+    var frameArt: [String: (layer: CALayer, place: Int, box: CGRect)] = [:]
+    var frameLightImages: [CGImage] = []
     private var ledgeShapes: [Int: (fill: CAShapeLayer, line: CAShapeLayer, version: Int)] = [:]
     private var plowBitPool: DotPool!
     private var flakePool: DotPool!
@@ -405,6 +409,10 @@ final class ScreenOverlay {
     private var bulbLayers: [(layer: CALayer, omega: Double, phase: Double)] = []
     private let lightsLayer = CALayer()
     private var bulbsBuilt = false
+    /// The Christmas string's other forms (LightStyles.swift): each light's bright version, and its number.
+    private var styledLights: [(layer: CALayer, idx: Int)] = []
+    /// The form the string has now: the others only replace the Christmas theme's own coloured bulbs.
+    private var lightStyleNow: Int { c.theme == .jul ? cfg.lightStyle : LightStyles.coloured }
     var snowmanKey = ""
     // The children who build the snowman (OverlaySnowman.swift): one image layer per child, their poses drawn
     // once and kept, and their snowballs.
@@ -492,6 +500,8 @@ final class ScreenOverlay {
         let h = H
         // snow on other windows sits on those windows, so the light string and everything that moves
         // (Santa, sparks, nisser) is drawn over it
+        frameLightLayer.frame = root.bounds
+        root.addSublayer(frameLightLayer)
         ledgeLayer.frame = root.bounds
         root.addSublayer(ledgeLayer)
         // the single leaves the piles on the windows are made of (see renderLedgeLeaves): with the piles, so
@@ -663,6 +673,7 @@ final class ScreenOverlay {
         renderKite()
         groundTimer -= dt
         if groundTimer <= 0 { groundTimer = 0.2; renderGround() }   // the pile changes slowly
+        refreshWindowLights()
         renderLedges()
         renderGifts()
         renderNisser()
@@ -2864,6 +2875,9 @@ final class ScreenOverlay {
                 // brightness 0.55 + 0.45·sin(ω·t + φ), as in the Windows version (0.1…1 over the dimmed bulb)
                 b.layer.opacity = Float(0.55 + 0.45 * sin(c.time * b.omega + b.phase))
             }
+            // (the other forms glow and breathe, or run along the row: 0.1…1 over the dimmed light)
+            let style = lightStyleNow
+            for l in styledLights { l.layer.opacity = Float((LightStyles.level(style, l.idx, c.time) - 0.1) / 0.9) }
         }
     }
     private var lightsTimer = 0
@@ -2885,6 +2899,7 @@ final class ScreenOverlay {
     private func buildBulbs() {
         // the papel picado has no lights of its own
         if c.theme == .muertos { return }
+        if lightStyleNow != LightStyles.coloured { buildStyledLights(); return }
         let scale = backingScale
         let w = 7 * S, h = 11 * S, bw = 26 * S, bh = 28 * S
         let autumn = c.theme == .efteraar
@@ -2920,7 +2935,36 @@ final class ScreenOverlay {
         }
     }
 
+    /// A layer for each light of the Christmas string's other forms, holding its picture at full brightness; its
+    /// opacity follows how brightly it is lit (renderLightsLayer). One picture per kind and colour, made once.
+    private func buildStyledLights() {
+        let style = lightStyleNow, S = self.S
+        var pictures: [String: CGImage] = [:]
+        for p in LightStyles.points(style, w: W, s: S, top: lightsTop) {
+            let b = LightStyles.box(p.kind, s: S)
+            let key = "\(p.kind)-\(p.colour)"
+            let img = pictures[key] ?? renderImage(width: b.w, height: b.h, scale: backingScale) { g in
+                LightStyles.drawPoint(g, b.ax, b.ay, p.kind, p.colour, 1, s: S)
+            }
+            pictures[key] = img
+            let l = CALayer()
+            l.contents = img
+            l.contentsScale = backingScale
+            l.frame = CGRect(x: p.x - b.ax, y: H - (p.y - b.ay + b.h), width: b.w, height: b.h)
+            l.actions = ["opacity": NSNull()]
+            styledLights.append((l, p.idx))
+            lightsLayer.addSublayer(l)
+        }
+    }
+
     private func renderLights(_ g: CGContext) {
+        // the Christmas string's other forms: what never changes, and every light dimmed (lit by buildStyledLights)
+        let style = lightStyleNow
+        if style != LightStyles.coloured {
+            LightStyles.drawBase(g, style, w: W, s: S, top: lightsTop)
+            for p in LightStyles.points(style, w: W, s: S, top: lightsTop) { LightStyles.drawPoint(g, p.x, p.y, p.kind, p.colour, 0.1, s: S) }
+            return
+        }
         let span = 230 * S, sag = 22 * S, top = lightsTop + 1
         // Autumn's form is a garland: a brown vine with leaves hanging from it, and small lanterns where the
         // bulbs are (their lit panes are the twinkling layers, see buildBulbs).

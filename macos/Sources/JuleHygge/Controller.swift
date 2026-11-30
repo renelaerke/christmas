@@ -169,6 +169,8 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     var soundWasSanta = true, soundWasPlow = true
     // Santa's gifts (Gifts.swift): those dropped, and where he lets the next ones go on this trip (global x)
     var gifts: [GiftDrop] = []
+    /// Cluster lights round the windows (WindowLights.swift): only with the Christmas lights on.
+    var windowLightsOn: Bool { cfg.windowLights && cfg.lights && theme == .jul }
     var giftPlaces: [F] = []
     private var countdownItem: NSMenuItem!
     private(set) var powerSave = false
@@ -418,7 +420,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         if fsTimer <= 0 {
             // with snow on windows the scan runs 4× a second, so piles follow moved windows and fall soon after a minimize
             // and every frame while a window with snow moves, so a minimized window drops its snow at once
-            fsTimer = !cfg.windowSnow ? 1 : ledgeList.contains(where: { $0.moving && $0.hasSnow }) ? 0 : 0.25
+            fsTimer = !cfg.windowSnow && !windowLightsOn ? 1 : ledgeList.contains(where: { $0.moving && $0.hasSnow }) ? 0 : 0.25
             // (the settings window and the calendar carry snow like any other app's window)
             let own = Set([settingsWindow, calendarWindow].compactMap { $0?.isVisible == true ? $0!.windowNumber : nil })
             let scan = Self.scanWindows(own: own)

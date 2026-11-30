@@ -364,6 +364,13 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
     private func displayPage() {
         newPage(5, "Hvor det vises, og hvor meget strøm det må bruge.")
         toggle(themed("Julelys", "Løvranke med lygter", "Papel picado"), { cfg.lights }, { cfg.lights = $0 })
+        // which lights the Christmas theme hangs up (LightStyles.swift): the other themes have garlands of their own
+        dropdown(Wording(text: { L("Julelysets stil") }, shown: { [unowned self] in c.theme == .jul && cfg.lights }),
+                 { LightStyles.names.map { L($0) } }, Array(0..<LightStyles.count), { cfg.lightStyle },
+                 { [unowned self] in cfg.lightStyle = $0; c.buildOverlays() })
+        // cluster lights round the windows on the desktop (WindowLights.swift)
+        toggle(Wording(text: { L("Lys om vinduerne") }, shown: { [unowned self] in c.theme == .jul && cfg.lights }), { cfg.windowLights }, { cfg.windowLights = $0 },
+               help: "Varme klyngelys rundt om kanten af de vinduer, der står på skrivebordet.")
         toggle(plain("Vis på alle skærme"), { cfg.allScreens }, { [unowned self] in cfg.allScreens = $0; c.buildOverlays() })
         toggle(plain("Pause ved fuldskærm (spil/film)"), { cfg.pauseFullscreen }, { cfg.pauseFullscreen = $0 },
                help: "Holder pause, mens et spil eller en film fylder hele skærmen.")
