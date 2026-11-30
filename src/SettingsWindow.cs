@@ -478,6 +478,9 @@ namespace JuleHygge
             {
                 Page(4, "Hvor det vises, og hvor meget strøm det må bruge.");
                 Toggle(Themed("Julelys", "Løvranke med lygter", "Papel picado"), () => Cfg.Lights, v => Cfg.Lights = v);
+                // which lights the Christmas theme hangs up (LayerLights.cs): the other themes have garlands of their own
+                Dropdown(new Wording { Text = () => Lang.T("Julelysets stil"), Shown = () => c.Christmas && Cfg.Lights },
+                    Each(Layer.LightStyleNames), new[] { 0, 1, 2, 3, 4, 5 }, () => Cfg.LightStyle, v => Cfg.LightStyle = v);
                 Toggle(Plain("Vis på alle skærme"), () => Cfg.AllScreens, v => { Cfg.AllScreens = v; c.BuildLayers(); });
                 Toggle(Plain("Pause ved fuldskærm (spil/film)"), () => Cfg.PauseFullscreen, v => Cfg.PauseFullscreen = v,
                     "Holder pause, mens et spil eller en film fylder hele skærmen.");

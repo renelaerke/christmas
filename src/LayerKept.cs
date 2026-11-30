@@ -168,7 +168,8 @@ namespace JuleHygge
             lightsTimer -= dt;
             if (lightsOn && lightsTimer > 0) return;
             lightsTimer = PS ? 0.25f : 0.1f;   // the twinkle is slow, so 4 updates/s is enough in power-save mode
-            if (PlainBulbs) RenderBulbs();
+            // (the Christmas string has other forms than the coloured bulbs: see LayerLights.cs)
+            if (PlainBulbs) { if (LightStyleNow == LightsColoured) RenderBulbs(); else RenderStyled(); }
             else using (var lg = lightsPic.Begin()) RenderLights(lg);
             lightsOn = true;
             keptChanged.Add(lightsPic.Box);
@@ -594,6 +595,7 @@ namespace JuleHygge
             if (lightsPic != null) { lightsPic.Dispose(); lightsPic = null; }
             if (lightsBase != null) { lightsBase.Dispose(); lightsBase = null; }
             if (bulbPics != null) { foreach (var p in bulbPics) if (p != null) p.Dispose(); bulbPics = null; }
+            DisposeLightStyles();
             if (crystalPics != null) { foreach (var p in crystalPics) if (p != null) p.Dispose(); crystalPics = null; }
             if (groundPic != null) { groundPic.Dispose(); groundPic = null; }
             foreach (var a in ledgeArt) if (a.Pic != null) a.Pic.Dispose();
