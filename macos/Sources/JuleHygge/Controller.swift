@@ -54,7 +54,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     private var powerTimer: F = 0
     private var celebrateAt: Double = -1, plowAt: Double = -1
     private var lastDay: Date?
-    private var statusItem: NSStatusItem!
+    private(set) var statusItem: NSStatusItem!
     private var calendarWindow: CalendarWindow?
     private var menuActions: [MenuAction] = []
     private var santaCameraItem: NSMenuItem!, plowCameraItem: NSMenuItem!
@@ -163,6 +163,11 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     static let halloweenHidden: Set<String> = [
         "Nissehue på i kameraet", "Nisseskæg i kameraet", "Nissedragt i kameraet"]
     private var kiteItem: NSMenuItem!, halloweenCameraItem: NSMenuItem!
+    private var pauseItem: NSMenuItem!, sendSantaItem: NSMenuItem!, sendPlowItem: NSMenuItem!
+    // global hotkeys and boss mode (Shortcuts.swift)
+    var hotkeys: Hotkeys?
+    var bossMode = false
+    var soundWasSanta = true, soundWasPlow = true
     private var countdownItem: NSMenuItem!,snowmanItem: NSMenuItem!, autostartItem: NSMenuItem!
     private(set) var powerSave = false
 
@@ -190,6 +195,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         if cfg.firstRun == nil { cfg.firstRun = JuleClock.today; cfg.save() }
         buildStatusItem()
         buildOverlays()
+        startHotkeys()
         startUpdater()
         let center = UNUserNotificationCenter.current()
         center.delegate = self
@@ -243,7 +249,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         return calm
     }
     private var sleepReasons = Set<String>()
-    private func setAsleep(_ reason: String, _ on: Bool) {
+    func setAsleep(_ reason: String, _ on: Bool) {
         if on { sleepReasons.insert(reason) } else { sleepReasons.remove(reason) }
         // once the user is back in their session, the screen saver is certainly over
         if !on && (reason == "lock" || reason == "session") { sleepReasons.remove("saver") }
@@ -379,6 +385,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
             overlays.append(ScreenOverlay(controller: self, screen: s))
         }
         if let v = virtualScene { overlays.append(v) }
+        if bossMode { for o in overlays { o.blank() } }
         santaActive = false
         rockets.removeAll()
         volleyScreens = []
@@ -1003,7 +1010,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     }
 
     /// True while the desktop overlay is paused because JuleHygge Kamera is in use: then everything happens in the camera picture.
-    private var screensPausedForCamera: Bool { camera.active && cfg.cameraPausesScreens && virtualScene != nil }
+    var screensPausedForCamera: Bool { camera.active && cfg.cameraPausesScreens && virtualScene != nil }
 
     func sendPlow() {
         if screensPausedForCamera { sendPlowToCamera(); return }
@@ -1205,7 +1212,7 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         warmCarnivalSound()
     }
 
-    private func notify(_ title: String, _ body: String, opensCalendar: Bool) {
+    func notify(_ title: String, _ body: String, opensCalendar: Bool) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -1297,14 +1304,16 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         menu.addItem(.separator())
 
         menu.addItem(themed(toggle("Julemanden", { $0.santa }, { $0.santa = $1 }), "Trækgæs", "Monarksommerfugle"))
-        menu.addItem(themed(item("Send julemanden afsted nu!") { [unowned self] _ in
+        sendSantaItem = item("Send julemanden afsted nu!") { [unowned self] _ in
             if screensPausedForCamera { sendSantaToCamera() } else { launchSanta() }
-        }, "Send gæssene afsted nu!", "Send sommerfuglene afsted nu!"))
+        }
+        menu.addItem(themed(sendSantaItem, "Send gæssene afsted nu!", "Send sommerfuglene afsted nu!"))
         menu.addItem(themed(toggle("Lyd: bjælder og jingle når julemanden flyver", { $0.sound }, { $0.sound = $1 }), "Lyd: gåsetræk når gæssene flyver", "Lyd: guitar og marimba når sommerfuglene flyver"))
         menu.addItem(.separator())
 
         menu.addItem(themed(toggle("Sneplov rydder sneen", { $0.plow }, { $0.plow = $1 }), "Løvsuger rydder bladene", "Æselkærre samler kronbladene"))
-        menu.addItem(themed(item("Send sneploven ud nu!") { [unowned self] _ in sendPlow() }, "Send løvsugeren ud nu!", "Send æselkærren ud nu!"))
+        sendPlowItem = item("Send sneploven ud nu!") { [unowned self] _ in sendPlow() }
+        menu.addItem(themed(sendPlowItem, "Send løvsugeren ud nu!", "Send æselkærren ud nu!"))
         menu.addItem(themed(toggle("Lyd: motor, skraben og horn fra sneploven", { $0.plowSound }, { $0.plowSound = $1 }), "Lyd: motor, sug og horn fra løvsugeren", "Lyd: hovtramp, hjulknirk og æselbrøl fra æselkærren"))
         menu.addItem(choice("Lydstyrke", ["Lav", "Middel", "Høj"], [0, 1, 2], { $0.soundLevel }, { $0.soundLevel = $1 }))
         menu.addItem(.separator())
@@ -1369,6 +1378,9 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
             menu.addItem(item("Søg efter opdatering nu") { [unowned self] _ in checkForUpdate(manual: true) })
         }
         menu.addItem(.separator())
+        // boss mode: hides everything until it is chosen again (also a hotkey, see Shortcuts.swift)
+        pauseItem = item("Pause (skjul alt)") { [unowned self] _ in toggleBoss() }
+        menu.addItem(pauseItem)
         menu.addItem(item("Afslut") { [unowned self] _ in exit() })
         statusItem.menu = menu
         // Test aid: JULE_MENU_DUMP=FILE writes the menu as it would open, one line per item (to check a language).
@@ -1440,6 +1452,11 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
         else if muertos { snowmanItem.title = L("Ofrenda (alter) (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage) }
         else if autumn { snowmanItem.title = L("Høstak med fugleskræmsel (trin {0} af {1})", snowmanStage, Self.snowmanMaxStage) }
         autostartItem.state = Self.autostart ? .on : .off
+        pauseItem.state = bossMode ? .on : .off
+        // the keys that work are shown beside what they do
+        showHotkey(pauseItem, Hotkeys.boss)
+        showHotkey(sendSantaItem, Hotkeys.santa)
+        showHotkey(sendPlowItem, Hotkeys.plow)
     }
 
     /// `title` is Danish and is shown in the user's language (false: it is a name or a number, shown as it is).

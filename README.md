@@ -15,7 +15,7 @@ Et lille juleoverlay til Windows, macOS og Linux: snevejr, sne der lægger sig p
 - Overlayet er gennemsigtigt, og man kan klikke igennem det, så det forstyrrer ikke arbejdet.
 - Det virker på **alle skærme**. Julemanden flyver hen over de skærme, der står ved siden af hinanden.
 - Højreklik på snefnug-ikonet ved uret for **indstillinger** og **julekalenderen**. Dobbeltklik på ikonet kalder julemanden frem. På Windows har menuen det hurtige (tema, send julemanden, pause), og *Indstillinger...* åbner et vindue med alt det andet.
-- **Genvejstaster (Windows):** Nogle få taster virker fra alle programmer og kan ændres i indstillingsvinduet. `Ctrl+Alt+Shift+H` skjuler alt med det samme og slår lyden fra, til du trykker igen (praktisk, når du deler skærm); andre sender julemanden eller sneploven, slår lyden til og fra og åbner indstillingerne.
+- **Genvejstaster (Windows og macOS):** Nogle få taster virker fra alle programmer og kan ændres i indstillingsvinduet. `Ctrl+Alt+Shift+H` skjuler alt med det samme og slår lyden fra, til du trykker igen (praktisk, når du deler skærm); andre sender julemanden eller sneploven, slår lyden til og fra og åbner indstillingerne. På macOS er det ⌃⌥⇧ i stedet for Ctrl+Alt+Shift, og tasterne ændres indtil videre kun i `settings.ini`.
 - **Julelys (Windows):** Vælg selv julelysets stil i indstillingerne: farvede pærer, varm hvid lyskæde, små varme lys, istapper, en grangirlande med lys og flettede julehjerter, eller en amerikansk lyskæde med store farvede pærer og løbelys.
 - **Julekalender:** Fra 1. december kan du åbne en ny låge hver dag. Bag lågerne er der vittigheder, hyggetips og julefakta, og nogle låger sætter gang i en effekt: julemanden, snestorm, nissefest eller stjerneregn. Du får en besked ved uret, når dagens låge er klar.
 - **Snemand:** Tre børn bygger en snemand på proceslinjen. De ruller sneboldene, løfter dem op på hinanden og giver den øjne, gulerodsnæse, knapper, arme, smil, halstørklæde og hue. Det tager omkring et kvarter. Når den er færdig, jubler de og holder sneboldkamp, og et par minutter senere kommer sneploven og kører den ned. Så går børnene et andet sted hen og begynder forfra.
@@ -27,7 +27,7 @@ Et lille juleoverlay til Windows, macOS og Linux: snevejr, sne der lægger sig p
 
 ### Windows only
 - **Settings window** (tray menu *Indstillinger...*, or `Ctrl+Alt+Shift+O`): every option on seven pages (theme, weather, characters, sound, display and power, hotkeys, general), in the colours of the theme that is on and in the menu's language. The theme page shows each theme as a small picture made of its own leaves, petals or confetti. A change takes effect at once and is saved. The tray menu keeps the quick actions: the calendar, sending Santa and the plow, the theme, pause, settings and quit.
-- **Global hotkeys** (`RegisterHotKey`), by default `Ctrl+Alt+Shift+` H (boss mode), S (send Santa), P (send the plow), M (sound on/off) and O (settings); each can be given another key, or none, on the hotkey page. A key another program already has is named in a notice at start and marked on the page; the other keys still work.
+- **Global hotkeys** (`RegisterHotKey`; macOS has them too, with ⌃⌥⇧ and boss mode, but changed only in `settings.ini`), by default `Ctrl+Alt+Shift+` H (boss mode), S (send Santa), P (send the plow), M (sound on/off) and O (settings); each can be given another key, or none, on the hotkey page. A key another program already has is named in a notice at start and marked on the page; the other keys still work.
 - **Boss mode** (the H key, or *Pause (skjul alt)* in the tray menu): every overlay is emptied and hidden at once, the frames stop (no CPU or GPU use) and the sound is muted, until it is switched off again. The tray icon turns grey with a pause sign. It is never saved: the app always starts unpaused.
 - **Santa drops gifts** (Christmas theme): one to three on each trip. A gift sails down under a small parachute and lies on the snow; the nearest nisse with free hands walks over and picks it up, the plow pushes it along instead of driving through it, and a gift nobody fetches fades away after two minutes (at most five lie on a screen).
 
@@ -101,7 +101,7 @@ Al grafik tegnes i koden, så der ikke er billedfiler.
 | `src/LayerKept.cs` | What seldom changes is kept as pictures between frames (the light string, the snow on window edges, the pile), and the self-check of the drawing |
 | `src/SettingsWindow.cs`, `src/SettingsControls.cs` | The settings window: its pages and options, and the controls it is drawn with (switches, theme cards, key fields) in the theme's colours |
 | `src/LayerPreview.cs` | The small picture of each theme on its card in the settings window |
-| `src/Hotkeys.cs`, `src/Shortcuts.cs` | Global hotkeys (registering them, keys as text), and what they do: boss mode, the sound key |
+| `src/Hotkeys.cs`, `src/Shortcuts.cs` | Global hotkeys (registering them, keys as text), and what they do: boss mode, the sound key (macOS: `Hotkeys.swift`, `Shortcuts.swift`) |
 | `src/Gifts.cs` | The gifts Santa drops: falling, lying, fetched by a nisse, pushed by the plow |
 | `src/Calendar.cs` | Julekalender-vinduet og indholdet bag lågerne |
 | `src/Settings.cs` | Indlæsning og gemning af indstillinger |

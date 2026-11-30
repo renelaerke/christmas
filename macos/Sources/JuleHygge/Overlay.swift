@@ -614,7 +614,13 @@ final class ScreenOverlay {
         window?.close()
     }
 
-    func keepOnTop() { if !paused { window?.orderFrontRegardless() } }
+    func keepOnTop() { if !paused && !blanked { window?.orderFrontRegardless() } }
+
+    /// Boss mode: the window is taken away at once, and comes back as it was (the frames are stopped meanwhile,
+    /// so nothing changes behind it). Never shown again by keepOnTop while blanked.
+    private(set) var blanked = false
+    func blank() { blanked = true; window?.orderOut(nil) }
+    func unblank() { blanked = false; window?.orderFrontRegardless() }
 
     /// Hidden and not updated while JuleHygge Kamera is in use (saves the work for the camera picture).
     private(set) var suspended = false

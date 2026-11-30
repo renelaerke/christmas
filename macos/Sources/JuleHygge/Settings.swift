@@ -25,6 +25,9 @@ final class Settings {
     var calendarYear = 0
     var firstRun: Date? = nil, lastDoorNotice: Date? = nil
     var openedDoors = Set<Int>()
+    /// The global hotkeys, one per action in the order of Hotkeys.names, as text ("Ctrl+Alt+Shift+H"; empty = none).
+    /// A key missing from the file keeps its default, as on Windows.
+    var hotkeys = Hotkeys.defaults
     private var loadFailed = false
 
     static var fileURL: URL {
@@ -87,6 +90,7 @@ final class Settings {
         if let od = d["OpenedDoors"] {
             for part in od.split(separator: ",") { if let n = Int(part), (1...24).contains(n) { s.openedDoors.insert(n) } }
         }
+        for (k, name) in Hotkeys.names.enumerated() { if let hk = d[name] { s.hotkeys[k] = Hotkeys.normal(hk) } }
         return s
     }
 
@@ -103,7 +107,7 @@ final class Settings {
             "SnowmanSeenStage=\(snowmanSeenStage)", "OfrendaSeconds=\(Int(ofrendaSeconds))", "CalendarYear=\(calendarYear)",
             "FirstRun=" + ds(firstRun), "LastDoorNotice=" + ds(lastDoorNotice),
             "OpenedDoors=" + openedDoors.sorted().map(String.init).joined(separator: ","),
-        ]
+        ] + zip(Hotkeys.names, hotkeys).map { $0 + "=" + $1 }
         do {
             try FileManager.default.createDirectory(at: Settings.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             // atomically: written to a temp file and swapped in, so a crash never leaves half a file
