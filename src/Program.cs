@@ -56,6 +56,10 @@ namespace JuleHygge
             // rule for other locales) and quit. JULE_LOCALE=en_US pretends to be that locale.
             foreach (var a in args)
                 if (a.StartsWith("--folk-test")) { Folk.Test(a.Length > 12 ? a.Substring(12) : null); return; }
+            // --lys-test=DIR[,PICTURE]: draw every form of the Christmas string into one picture (and over the
+            // upper part of the picture given) and quit. Nothing is shown on the screen.
+            foreach (var a in args)
+                if (a.StartsWith("--lys-test=")) { Layer.LightsTest(a.Substring(11)); return; }
 
             IsChild = Environment.GetEnvironmentVariable("JULE_SUPERVISOR") != null;
             bool testRun = false;
