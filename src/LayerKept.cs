@@ -85,6 +85,12 @@ namespace JuleHygge
                     var p = ledgeArt[i].Pic;
                     ledgeHere = p != null && p.X < x1 && p.X + p.W > x0 && p.Y < y1 && p.Y + p.H > y0;
                 }
+                // (the lights round the windows count as window snow here: LayerWindowLights.cs)
+                for (int i = 0; i < frameArt.Count && !ledgeHere; i++)
+                {
+                    var p = frameArt[i].Pic;
+                    ledgeHere = p != null && p.X < x1 && p.X + p.W > x0 && p.Y < y1 && p.Y + p.H > y0;
+                }
                 // (where only the light string is, its rows are copied in and nothing needs emptying first)
                 if (!ledgeHere && lightsOn && y1 <= lightsPic.H) { Lay(lightsPic, x0, y0, x1, y1, true); continue; }
                 if (x0 == 0 && x1 == W) memset(new IntPtr(buf + (long)y0 * W), 0, new UIntPtr((ulong)(y1 - y0) * (ulong)W * 4));
@@ -97,6 +103,9 @@ namespace JuleHygge
                     }
                 if (!ledgeHere && (!lightsOn || y0 >= lightsPic.H)) continue;
                 bool empty = true;
+                // the lights round the windows first: the snow on a window's edge lies over them
+                for (int i = 0; i < frameArt.Count; i++)
+                    if (frameArt[i].Pic != null && Lay(frameArt[i].Pic, x0, y0, x1, y1, empty)) empty = false;
                 for (int i = 0; i < ledgeArt.Count; i++)
                     if (ledgeArt[i].Pic != null && Lay(ledgeArt[i].Pic, x0, y0, x1, y1, empty)) empty = false;
                 if (lightsOn) Lay(lightsPic, x0, y0, x1, y1, empty);
@@ -168,6 +177,8 @@ namespace JuleHygge
             lightsTimer -= dt;
             if (lightsOn && lightsTimer > 0) return;
             lightsTimer = PS ? 0.25f : 0.1f;   // the twinkle is slow, so 4 updates/s is enough in power-save mode
+            // (the strands of the string along the eaves sway in the wind, which needs more updates)
+            if (PlainBulbs && LightStyleNow == LightsEaves) lightsTimer = PS ? 0.1f : 0.05f;
             // (the Christmas string has other forms than the coloured bulbs: see LayerLights.cs)
             if (PlainBulbs) { if (LightStyleNow == LightsColoured) RenderBulbs(); else RenderStyled(); }
             else using (var lg = lightsPic.Begin()) RenderLights(lg);
@@ -524,6 +535,7 @@ namespace JuleHygge
                 try
                 {
                     ClearAll();
+                    foreach (var a in frameArt) if (a.Pic != null) Lay(a.Pic, 0, 0, W, H, false);
                     foreach (var a in ledgeArt) if (a.Pic != null) Lay(a.Pic, 0, 0, W, H, false);
                     if (lightsOn) Lay(lightsPic, 0, 0, W, H, false);
                     DrawLedgeExtras();
@@ -600,6 +612,7 @@ namespace JuleHygge
             if (groundPic != null) { groundPic.Dispose(); groundPic = null; }
             foreach (var a in ledgeArt) if (a.Pic != null) a.Pic.Dispose();
             ledgeArt.Clear();
+            DisposeWindowLights();
             lightsOn = groundOn = false;
         }
 
@@ -608,6 +621,7 @@ namespace JuleHygge
         {
             if (lightsOn) keptChanged.Add(lightsPic.Box);
             foreach (var a in ledgeArt) if (a.Pic != null) keptChanged.Add(a.Pic.Box);
+            foreach (var a in frameArt) if (a.Pic != null) keptChanged.Add(a.Pic.Box);
             groundAll = true;
             fullPresent = true;
         }

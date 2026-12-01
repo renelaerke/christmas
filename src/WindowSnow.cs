@@ -29,6 +29,9 @@ namespace JuleHygge
         float[] lobes;
         public List<float[]> Visible = new List<float[]>();   // parts of the top edge (global x) not covered by a window in front
         public bool Moving;     // true while the window is moved or resized: the pile is hidden and catches nothing
+        // The windows in front of this one (their whole frames): the lights round its edges are hidden where these
+        // cover them (LayerWindowLights.cs).
+        public List<RectangleF> Front = new List<RectangleF>();
         public bool HasSnow;
 
         public Ledge(long id, RectangleF rect)
@@ -96,7 +99,7 @@ namespace JuleHygge
         public readonly List<Ledge> LedgeList = new List<Ledge>();
         public readonly List<SnowClump> Clumps = new List<SnowClump>();
 
-        sealed class WinInfo { public long Id; public RectangleF Rect; public List<float[]> Visible; }
+        sealed class WinInfo { public long Id; public RectangleF Rect; public List<float[]> Visible; public List<RectangleF> Front; }
 
         delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
@@ -174,7 +177,7 @@ namespace JuleHygge
                         vis = next;
                     }
                     vis.RemoveAll(s => s[1] - s[0] < 8 * u);
-                    result.Add(new WinInfo { Id = h.ToInt64(), Rect = rect, Visible = vis });
+                    result.Add(new WinInfo { Id = h.ToInt64(), Rect = rect, Visible = vis, Front = new List<RectangleF>(occluders) });
                 }
                 occluders.Add(rect);
                 return true;
@@ -210,11 +213,13 @@ namespace JuleHygge
                         l.Moving = false;
                     }
                     l.Visible = w.Visible;
+                    l.Front = w.Front;
                 }
                 else
                 {
                     l = new Ledge(w.Id, w.Rect);
                     l.Visible = w.Visible;
+                    l.Front = w.Front;
                     // JULE_DEEPSNOW=1 (tests and pictures): a window starts with snow lying on it, as the ground
                     // does, instead of after some minutes of snowfall.
                     if (deepLedges)

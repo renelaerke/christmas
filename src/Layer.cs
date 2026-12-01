@@ -376,6 +376,7 @@ namespace JuleHygge
 
             // What seldom changes is kept as pictures (LayerKept.cs) and drawn again only when it has changed.
             RefreshLedges();
+            RefreshWindowLights();
             P(8);
             RefreshLights(dt);
             P(9);
