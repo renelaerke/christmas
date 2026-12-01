@@ -388,7 +388,7 @@ final class SettingsWindow: NSWindow, NSWindowDelegate {
 
     private func generalPage() {
         newPage(7, "Start, sprog og opdateringer.")
-        toggle(plain("Start ved login"), { Controller.autostart }, { Controller.setAutostart($0) })
+        toggle(plain("Start ved login"), { Controller.autostart }, { [unowned self] in cfg.autostart = $0; Controller.setAutostart($0) })
         // The language: automatic (the Mac's own, or English when there is no file for it), and every language there
         // is a file for, each under its own name. (The row also says "Language", so it can be found by someone who
         // cannot read the language chosen.)

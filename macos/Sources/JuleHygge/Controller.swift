@@ -1502,19 +1502,51 @@ final class Controller: NSObject, NSMenuDelegate, UNUserNotificationCenterDelega
     /// launch agents via SMAppService.agent are tied to the code signature, which changes with every ad-hoc build.)
     static var autostart: Bool { SMAppService.mainApp.status == .enabled }
 
+    /// Only the real app may start at login. A test copy (another bundle id, see AGENTS.md) never registers itself.
+    static let isMainApp = Bundle.main.bundleIdentifier == "dk.julehygge.JuleHygge"
+
     static func setAutostart(_ on: Bool) {
+        if on && !isMainApp { ErrorLog.write("autostart: en testkopi (\(Bundle.main.bundleIdentifier ?? "?")) starter ikke ved login"); return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch { ErrorLog.write("autostart: \(error)") }
     }
 
+    /// At least one copy must start at login: the installed app (JuleHygge.app in /Applications or ~/Applications,
+    /// the real bundle id) gives itself the login item at every start, unless "Start ved login" was turned off
+    /// (`Settings.autostart`, default on). A copy anywhere else (a download, build/, a test copy) never does, so it
+    /// cannot take the login item away from the installed one. The bug in migrateAutostart below was what used to
+    /// switch it on for every release.
+    static func ensureAutostart(_ cfg: Settings) {
+        guard isInstalled, cfg.autostart, !autostart else { return }
+        setAutostart(true)
+        if autostart { ErrorLog.write("autostart: login-emnet sat for \(Bundle.main.bundleURL.path)") }
+    }
+
+    /// The installed app: JuleHygge.app in /Applications or ~/Applications, with the real bundle id
+    /// (JULE_INSTALLED=1 pretends, for testing the repair on a copy).
+    static let isInstalled: Bool = {
+        if ProcessInfo.processInfo.environment["JULE_INSTALLED"] == "1" { return true }
+        let app = Bundle.main.bundleURL.standardizedFileURL
+        let folders = ["/Applications", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path]
+        return isMainApp && app.lastPathComponent == "JuleHygge.app" && folders.contains(app.deletingLastPathComponent().path)
+    }()
+
     /// A short-lived test version registered a launch agent; remove it and keep a plain login item instead.
+    /// Only an agent that really is registered: the bundle has no agent plist, so its status is .notFound, and the
+    /// old test (`!= .notRegistered`) made every start of every copy register that copy as a login item (and turned
+    /// "Start ved login" back on after it was turned off). After a reboot seven test copies started at once
+    /// (2026-12-01). A test copy that registered itself that way takes itself off again here.
     static func migrateAutostart() {
-        let agent = SMAppService.agent(plistName: "dk.julehygge.JuleHygge.agent.plist")
-        if agent.status != .notRegistered {
-            try? agent.unregister()
-            if !autostart { setAutostart(true) }
+        let registered: (SMAppService.Status) -> Bool = { $0 == .enabled || $0 == .requiresApproval }
+        if !isMainApp {
+            if registered(SMAppService.mainApp.status) { try? SMAppService.mainApp.unregister() }
+            return
         }
+        let agent = SMAppService.agent(plistName: "dk.julehygge.JuleHygge.agent.plist")
+        guard registered(agent.status) else { return }
+        try? agent.unregister()
+        if !autostart { setAutostart(true) }
     }
 }
 

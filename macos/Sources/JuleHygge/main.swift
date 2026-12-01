@@ -86,6 +86,15 @@ let isChild = ProcessInfo.processInfo.environment["JULE_SUPERVISOR"] != nil
 let testFlags = ["--nissehue-test", "--vejr-test", "--opdatering-test", "--kamera-replay", "--kamera-scene-test", "--kalender", "--julemand", "--sneplov", "--snapshot", "--effekt", "--skærmskift-test", "--indstillinger"]
 let wantsSupervisor = !isChild && ProcessInfo.processInfo.environment["JULE_NO_SUPERVISOR"] == nil
     && !args.dropFirst().contains(where: { a in testFlags.contains(where: { a.hasPrefix($0) }) })
+
+// Only one app per settings file, whatever its bundle id or folder: the top process (the supervisor, or the app
+// when it runs without one) holds an exclusive lock on "<settings file>.lock" until it exits. The kernel takes the
+// lock in one step, so copies started in the same instant at login cannot both get it (the bundle id checks below
+// can: the supervisor is not registered as an app, and a child is only after it has started), and it lets go
+// when the process dies, so a crash never leaves it held. A test copy with its own JULE_SETTINGS still runs
+// beside the installed app.
+if !isChild && !SingleInstance.acquire() { exit(0) }
+
 if wantsSupervisor {
     if let id = Bundle.main.bundleIdentifier,
        NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0.processIdentifier != getpid() }) {
@@ -125,10 +134,15 @@ if let id = Bundle.main.bundleIdentifier,
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)   // no Dock icon; lives in the menu bar
+// macOS must not reopen the app after a restart ("Reopen windows when logging back in"): the login item is the
+// only way it starts by itself, so "Start ved login" turned off means off, and a test copy is never brought back.
+app.disableRelaunchOnLogin()
 if let icon = AppIcon.image(size: 512, background: true, scale: 1) { app.applicationIconImage = icon }
 
 Controller.migrateAutostart()
 let controller = Controller()
+Controller.ensureAutostart(controller.cfg)
+CopyRepair.start(controller.cfg)   // other copies lose their login items and are quit (only in the installed app)
 if args.contains("--kalender") { controller.showCalendar() }
 // --indstillinger opens the settings window at start (--indstillinger=N on page N); --indstillinger-billeder=DIR
 // saves every page as a PNG, drawn by the window without showing it, and quits.

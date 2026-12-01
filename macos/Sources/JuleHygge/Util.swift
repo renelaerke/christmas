@@ -52,6 +52,130 @@ enum JuleClock {
     }
 }
 
+/// One app per settings file (see main.swift): an exclusive flock on "<settings file>.lock", held until the process
+/// exits. The file stays; only the lock on it matters, and it cannot be left behind: the kernel drops it when the
+/// process ends in any way (quit, crash, kill -9, shutdown). It is not handed on to the supervisor's child (O_CLOEXEC).
+enum SingleInstance {
+    nonisolated(unsafe) private static var fd: Int32 = -1
+
+    /// True when this process now holds the lock. A copy that is busy quitting (the old supervisor right after an
+    /// update, which starts the new version 1.5 s later) is given up to 3 s to let go.
+    static func acquire() -> Bool {
+        let url = Settings.fileURL.appendingPathExtension("lock")
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
+        if fd < 0 { ErrorLog.write("enkelt-kopi: kan ikke åbne \(url.path) (\(errno))"); return true }   // the bundle id checks still apply
+        let until = Date().addingTimeInterval(3)
+        // Only "another process holds it" keeps this copy out. Any other failure (a file system without flock)
+        // lets it start: a broken lock must never mean that nothing starts.
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK else { ErrorLog.write("enkelt-kopi: flock fejlede (\(errno)); starter alligevel"); return true }
+            if Date() > until { close(fd); fd = -1; return false }
+            usleep(100_000)
+        }
+        return true
+    }
+}
+
+/// Repairs an installation left with several copies: before 2026-12-01 every start of every copy registered that copy
+/// as a login item (Controller.migrateAutostart), so a reboot started all of them, and those old builds know nothing
+/// of SingleInstance. The installed app (Controller.isInstalled) therefore looks for every other JuleHygge copy, asks
+/// each to take away its own login item (`--unregister-login`, which every build with the bug has; a binary without
+/// it is never run, since it would start a whole app) and quits the ones running on the same settings file as this one (a
+/// copy started with its own JULE_SETTINGS is a deliberate test and is left running). Then it makes sure it has the login item
+/// itself. It runs at start and again after 20 s and 90 s, because at login the old copies start in no fixed order.
+enum CopyRepair {
+    static func start(_ cfg: Settings) {
+        guard Controller.isInstalled else { return }
+        for delay in [0.5, 20, 90] {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) { pass(cfg) }
+        }
+    }
+
+    private static func pass(_ cfg: Settings) {
+        let me = Bundle.main.bundleURL.standardizedFileURL.path
+        var running = NSWorkspace.shared.runningApplications.filter { app in
+            guard let id = app.bundleIdentifier, id.hasPrefix("dk.julehygge.JuleHygge"), !id.hasPrefix("dk.julehygge.JuleHygge.Camera"),
+                  let url = app.bundleURL?.standardizedFileURL.path else { return false }
+            return url != me
+        }
+        // copies with the real bundle id that macOS knows of, running or not (an old download, build/, ~/Applications)
+        var copies = Set(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: "dk.julehygge.JuleHygge").map { $0.standardizedFileURL.path })
+        copies.formUnion(running.compactMap { $0.bundleURL?.standardizedFileURL.path })
+        copies.remove(me)
+        // JULE_REPAIR_SCOPE=FOLDER (tests): only copies inside that folder are touched
+        if let scope = ProcessInfo.processInfo.environment["JULE_REPAIR_SCOPE"], !scope.isEmpty {
+            copies = copies.filter { $0.hasPrefix(scope) }
+            running = running.filter { $0.bundleURL?.standardizedFileURL.path.hasPrefix(scope) == true }
+        }
+        for path in copies.sorted() {
+            let bin = path.hasSuffix(".app") ? path + "/Contents/MacOS/JuleHygge" : path
+            guard let data = FileManager.default.contents(atPath: bin), data.range(of: Data("--unregister-login".utf8)) != nil else { continue }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: bin)
+            p.arguments = ["--unregister-login"]
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            do { try p.run(); p.waitUntilExit() } catch { continue }
+            ErrorLog.debug("kopier: login-emnet fjernet for \(path)")
+        }
+        let mine = Settings.fileURL.standardizedFileURL.path
+        for app in running where settingsPath(of: app.processIdentifier) == mine {
+            quit(app)
+        }
+        if !copies.isEmpty || !running.isEmpty {
+            ErrorLog.write("kopier: \(copies.count) andre kopier fundet, \(running.count) kørte; kun \(me) starter ved login")
+        }
+        // A copy with the same bundle id that took its login item away may have taken this copy's along.
+        DispatchQueue.main.async { Controller.ensureAutostart(cfg) }
+    }
+
+    /// Quits a copy and its watcher: a normal quit first (the watcher then quits too), killed after 5 s.
+    private static func quit(_ app: NSRunningApplication) {
+        let pid = app.processIdentifier
+        let watcher = parent(of: pid)
+        let watcherIsItsOwn = watcher > 1 && executable(of: watcher) == executable(of: pid)
+        let path = app.bundleURL?.path ?? "?"
+        app.terminate()
+        let until = Date().addingTimeInterval(5)
+        while !app.isTerminated && Date() < until { usleep(200_000) }
+        if !app.isTerminated {
+            // the watcher would start the app again 5 s after a kill, so it goes first
+            if watcherIsItsOwn { kill(watcher, SIGKILL) }
+            app.forceTerminate()
+        }
+        ErrorLog.write("kopier: lukkede \(path) (pid \(pid))")
+    }
+
+    private static func parent(of pid: pid_t) -> pid_t {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return 0 }
+        return info.kp_eproc.e_ppid
+    }
+
+    private static func executable(of pid: pid_t) -> String {
+        var buf = [CChar](repeating: 0, count: 4096)
+        return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+    }
+
+    /// The settings file a process runs on: its JULE_SETTINGS, else the real one (its environment, read as `ps -E`
+    /// does). nil when it cannot be read, and then the copy is left alone.
+    private static func settingsPath(of pid: pid_t) -> String? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 0 else { return nil }
+        var buf = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0 else { return nil }
+        // argc, the executable path, then argv and the environment as C strings
+        let key = Array("JULE_SETTINGS=".utf8)
+        if let v = buf[..<size].split(separator: 0).first(where: { $0.starts(with: key) }), v.count > key.count {
+            return URL(fileURLWithPath: String(decoding: v.dropFirst(key.count), as: UTF8.self)).standardizedFileURL.path
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/JuleHygge/settings.ini").standardizedFileURL.path
+    }
+}
+
 /// Appends errors to ~/Library/Logs/JuleHygge.log (JULE_LOG overrides), capped so a repeating error cannot grow it forever.
 enum ErrorLog {
     nonisolated(unsafe) static var written = 0

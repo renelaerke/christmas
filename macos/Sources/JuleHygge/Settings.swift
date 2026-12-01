@@ -19,6 +19,7 @@ final class Settings {
     var nisseCount = 3         // pr. skærm
     var powerSave = 2          // 0 = fra, 1 = altid til, 2 = kun på batteri
     var soundLevel = 1         // 0 = lav, 1 = middel, 2 = høj
+    var autostart = true   // "Start ved login": the installed app keeps its login item while this is on (Controller.ensureAutostart)
     var windowLights = false   // cluster lights round the edges of the windows on the desktop (WindowLights.swift)
     var lightStyle = 0         // the Christmas string: 0 = coloured bulbs, 1 warm white, 2 small warm lights, 3 icicles, 4 spruce garland, 5 American (LightStyles)
     var frameRate = 20         // billeder/s når scenen er rolig (12, 20, 30 eller 60)
@@ -72,6 +73,7 @@ final class Settings {
         s.plowSound = b("PlowSound", s.plowSound)
         s.soundLevel = max(0, min(2, i("SoundLevel", s.soundLevel)))
         s.lightStyle = max(0, min(LightStyles.count - 1, i("LightStyle", s.lightStyle)))
+        s.autostart = b("Autostart", s.autostart)
         s.windowLights = b("WindowLights", s.windowLights)
         s.snowLevel = max(0, min(3, i("SnowLevel", s.snowLevel)))
         s.nisseCount = max(1, min(12, i("NisseCount", s.nisseCount)))
@@ -105,7 +107,7 @@ final class Settings {
         let lines = [
             "Snow=" + b(snow), "SnowGround=" + b(snowGround), "Santa=" + b(santa),
             "Nisser=" + b(nisser), "Lights=" + b(lights), "PauseFullscreen=" + b(pauseFullscreen),
-            "Snowman=" + b(snowman), "AllScreens=" + b(allScreens), "Plow=" + b(plow), "WindowSnow=" + b(windowSnow), "CameraHat=" + b(cameraHat), "CameraFront=" + b(cameraFront), "CameraBeard=" + b(cameraBeard), "CameraSuit=" + b(cameraSuit), "Sound=" + b(sound), "CameraPausesScreens=" + b(cameraPausesScreens), "PlowSound=" + b(plowSound), "SoundLevel=\(soundLevel)", "LightStyle=\(lightStyle)", "WindowLights=" + b(windowLights),
+            "Snowman=" + b(snowman), "AllScreens=" + b(allScreens), "Plow=" + b(plow), "WindowSnow=" + b(windowSnow), "CameraHat=" + b(cameraHat), "CameraFront=" + b(cameraFront), "CameraBeard=" + b(cameraBeard), "CameraSuit=" + b(cameraSuit), "Sound=" + b(sound), "CameraPausesScreens=" + b(cameraPausesScreens), "PlowSound=" + b(plowSound), "SoundLevel=\(soundLevel)", "LightStyle=\(lightStyle)", "WindowLights=" + b(windowLights), "Autostart=" + b(autostart),
             "SnowLevel=\(snowLevel)", "NisseCount=\(nisseCount)", "PowerSave=\(powerSave)", "FrameRate=\(frameRate)",
             "Theme=\(theme)", "Kite=" + b(kite), "CameraHalloween=\(cameraHalloween)", "Folk=\(folk)", "Carnival=\(carnival)", "AutoUpdate=" + b(autoUpdate), "LastVersion=" + lastVersion, "Language=" + language,
             "SnowmanSeenStage=\(snowmanSeenStage)", "OfrendaSeconds=\(Int(ofrendaSeconds))", "CalendarYear=\(calendarYear)",
